@@ -1,0 +1,19 @@
+.github/workflows/soundtrack.yml
+  s_b7b3f8c831bd58::t_37fd6d13f058d9 43,46,50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "51ecfb8482979435cfa3faf6c257577f52c64e11",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
