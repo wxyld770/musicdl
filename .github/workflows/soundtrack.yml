@@ -40,14 +40,14 @@ jobs:
 
       - name: Run the player tests inside the image
         run: |
-          docker run --rm -i "soundtrack:$GITHUB_SHA" python - <<'PY'
+          docker run --rm --workdir /data "soundtrack:$GITHUB_SHA" python -c '
           import sys
           import unittest
-          suite = unittest.defaultTestLoader.discover(".")
+          suite = unittest.defaultTestLoader.discover("/app/examples/claudeai-modern-web-music-player")
           if not suite.countTestCases():
               sys.exit("No player tests discovered")
           sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
-          PY
+          '
 
       - name: Smoke test the image
         run: |
