@@ -25,9 +25,13 @@
 
   <form class="search" id="searchForm" autocomplete="off">
     <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-    <input id="searchInput" type="text" placeholder="搜索歌曲、艺人…" spellcheck="false">
+    <input id="searchInput" type="search" aria-label="搜索歌曲、艺人" placeholder="搜索歌曲、艺人…" spellcheck="false">
     <button type="submit" id="searchBtn">搜索</button>
   </form>
+  <nav class="account-nav" aria-label="个人音乐">
+    <button id="libraryBtn" type="button">我的音乐</button>
+    <button id="accountBtn" type="button" disabled>登录 / 注册</button>
+  </nav>
 </header>
 
 <div class="sourcebar">
@@ -37,6 +41,24 @@
 </div>
 
 <main class="results-wrap">
+  <section id="discovery" aria-labelledby="discoveryTitle">
+    <h2 id="discoveryTitle">热门歌单</h2>
+    <p id="discoveryStatus" role="status">正在加载音乐源…</p>
+    <div id="discoveryGroups"></div>
+  </section>
+  <button type="button" id="backToDiscovery" hidden>‹ 返回热门歌单</button>
+  <section id="playlistDetail" aria-labelledby="playlistTitle" hidden>
+    <div class="detail-head">
+      <div id="playlistCover" class="detail-cover" hidden></div>
+      <div class="detail-heading">
+        <p id="playlistSource"></p>
+        <h2 id="playlistTitle" tabindex="-1"></h2>
+        <span id="playlistCount"></span>
+      </div>
+    </div>
+    <p id="playlistStatus" class="discovery-state" role="status"></p>
+    <ol id="playlistTracks"></ol>
+  </section>
   <div class="results-head" id="resultsHead" hidden>
     <span class="col col-cover"></span>
     <span class="col col-title">曲目</span>
@@ -48,12 +70,9 @@
   </div>
   <ul class="results" id="results"></ul>
 
-  <div class="placeholder" id="placeholder">
-    <div class="placeholder-viz">
-      <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-    </div>
-    <h2>从一句歌词开始</h2>
-    <p>输入关键词，结果会随搜索逐条浮现 —— 不必等待整页加载。</p>
+  <div class="placeholder" id="placeholder" hidden>
+    <h2>没有找到结果</h2>
+    <p>换个关键词，或在上方启用更多音乐源。</p>
   </div>
 </main>
 
@@ -113,6 +132,39 @@
 
 <audio id="audio" crossorigin="anonymous"></audio>
 <div class="toast" id="toast"></div>
+<dialog id="authDialog" class="music-dialog" aria-labelledby="authTitle">
+  <div class="dialog-heading"><h2 id="authTitle">登录</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <form id="authForm">
+    <label>用户名<input name="username" maxlength="64" required autocomplete="username"></label>
+    <label>密码<input name="password" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label>
+    <p class="dialog-message" role="status" id="authMessage"></p>
+    <div class="dialog-actions"><button class="primary" id="authSubmit">登录</button><button type="button" id="authSwitch">注册账号</button></div>
+  </form>
+</dialog>
+<dialog id="libraryDialog" class="music-dialog wide" aria-labelledby="libraryTitle">
+  <div class="dialog-heading"><h2 id="libraryTitle">我的音乐</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <div class="library-tools">
+    <select id="librarySelect" aria-label="选择歌单"></select>
+    <button type="button" id="deletePlaylist">删除歌单</button>
+  </div>
+  <form id="createPlaylist" class="library-tools">
+    <input name="name" aria-label="新歌单名称" placeholder="新歌单名称" required maxlength="80">
+    <button>新建歌单</button>
+  </form>
+  <p class="dialog-message" role="status" id="libraryMessage"></p>
+  <ul id="libraryRows" class="library-rows"></ul>
+</dialog>
+<dialog id="pickDialog" class="music-dialog" aria-labelledby="pickTitle">
+  <div class="dialog-heading"><h2 id="pickTitle">加入歌单</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <form id="pickForm">
+    <label>歌单<select name="playlist" required></select></label>
+    <label id="pickName">新歌单名称<input name="name" maxlength="80"></label>
+    <p class="dialog-message" role="status" id="pickMessage"></p>
+    <button class="primary">加入歌单</button>
+  </form>
+</dialog>
+<script src="/static/discovery.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/library.js"></script>
 </body>
 </html>

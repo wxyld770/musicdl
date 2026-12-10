@@ -23,6 +23,9 @@ import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context
 
 from musicdl import musicdl
+from accounts import init_accounts
+from discovery import create_discovery
+from library_store import init_library
 
 
 # ---------------------------------------------------------------------------
@@ -116,15 +119,18 @@ class _NullProgress:
     def __getattr__(self, _): return lambda *a, **k: None
 
 
-def _track_payload(song_info, token):
+def _track_payload(song_info, token, source=None):
     '''Serialize a SongInfo into the minimal JSON the frontend needs.'''
     def s(v):
         return '' if v is None else str(v)
     ext = s(song_info.ext).lower().lstrip('.')
+    source = source or s(song_info.source)
     return {
         'token': token,
-        'source': SUPPORTED_SOURCES.get(s(song_info.source), {}).get('short', s(song_info.source)),
-        'source_label': SUPPORTED_SOURCES.get(s(song_info.source), {}).get('label', s(song_info.source)),
+        'source_id': source,
+        'identifier': s(song_info.identifier),
+        'source': SUPPORTED_SOURCES.get(source, {}).get('short', source),
+        'source_label': SUPPORTED_SOURCES.get(source, {}).get('label', source),
         'song_name': s(song_info.song_name) or '未知曲目',
         'singers': s(song_info.singers) or '未知艺人',
         'album': s(song_info.album),
@@ -144,51 +150,33 @@ def search_stream(keyword, sources):
     '''Generator yielding SSE messages. Every source runs concurrently; each
     resolved track is pushed the moment musicdl appends it to its result list.'''
     out = queue.Queue()
-    seen_identifiers = set()
-    seen_lock = threading.Lock()
+    active_lock = threading.Lock()
     active = {'n': 0}
 
     def emit(event, data):
         out.put(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n')
 
     def run_source(source):
+        seen = set()
         try:
-            client = MANAGER.client(source)
-            progress = _NullProgress()
-            try:
-                search_urls = client._constructsearchurls(keyword=keyword, rule={}, request_overrides={})
-            except Exception as err:
-                emit('source_error', {'source': source, 'message': str(err)})
-                return
-            buckets = [[] for _ in search_urls]
-            threads = []
-            for i, url in enumerate(search_urls):
-                t = threading.Thread(
-                    target=_safe_search,
-                    args=(client, keyword, url, buckets[i], progress),
-                    daemon=True,
-                )
-                t.start()
-                threads.append(t)
-
-            deadline = time.time() + PER_SOURCE_TIMEOUT
-            cursors = [0] * len(buckets)
             count = 0
-            while True:
-                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
-                count += drained
-                alive = any(t.is_alive() for t in threads)
-                if not alive or time.time() > deadline:
-                    break
-                time.sleep(0.12)
-            # final flush of anything that landed at the very end
-            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
-            timed_out = any(t.is_alive() for t in threads)
+            timed_out = False
+            try:
+                for song in _source_results(source, keyword):
+                    ident = (source, song.identifier or (song.song_name, song.singers, song.album))
+                    if ident in seen:
+                        continue
+                    seen.add(ident)
+                    token = REGISTRY.add(song, source)
+                    emit('result', _track_payload(song, token, source))
+                    count += 1
+            except TimeoutError:
+                timed_out = True
             emit('source_done', {'source': source, 'count': count, 'timed_out': timed_out})
         except Exception as err:
             emit('source_error', {'source': source, 'message': str(err)})
         finally:
-            with seen_lock:
+            with active_lock:
                 active['n'] -= 1
                 if active['n'] == 0:
                     out.put(None)  # sentinel: all sources finished
@@ -215,33 +203,62 @@ def search_stream(keyword, sources):
     yield f'event: done\ndata: {{"count": {total}}}\n\n'
 
 
-def _safe_search(client, keyword, url, bucket, progress):
+def _safe_search(client, keyword, url, bucket):
     try:
         client._search(keyword=keyword, search_url=url, request_overrides={},
-                        song_infos=bucket, progress=progress, progress_id=0)
+                       song_infos=bucket, progress=_NullProgress())
     except Exception:
+        app.logger.exception('Music source search failed')
+
+
+def _source_results(source, keyword):
+    '''Yield resolved songs as musicdl appends them to each search page.'''
+    client = MANAGER.client(source)
+    urls = client._constructsearchurls(keyword=keyword, rule={}, request_overrides={})
+    buckets = [[] for _ in urls]
+    threads = [threading.Thread(target=_safe_search, args=(client, keyword, url, bucket),
+                                daemon=True) for url, bucket in zip(urls, buckets)]
+    for thread in threads:
+        thread.start()
+    cursors = [0] * len(buckets)
+    deadline = time.monotonic() + PER_SOURCE_TIMEOUT
+    while True:
+        running = any(thread.is_alive() for thread in threads)
+        for i, bucket in enumerate(buckets):
+            while cursors[i] < len(bucket):
+                song = bucket[cursors[i]]
+                cursors[i] += 1
+                yield song
+        if not running:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        time.sleep(0.12)
+
+
+def resolve_saved_track(item):
+    '''Refresh expiring playback URLs without substituting another recording.'''
+    keyword = f"{item['song_name']} {item['singers']}".strip()
+    try:
+        for song in _source_results(item['source_id'], keyword):
+            if item['identifier']:
+                if str(song.identifier) == item['identifier']:
+                    return song
+            elif all((getattr(song, field) or '') == item[field]
+                     for field in ('song_name', 'singers', 'album')):
+                return song
+    except TimeoutError:
         pass
+    return None
 
 
-def _drain(buckets, cursors, source, seen, lock, emit):
-    '''Emit every newly-appeared track across all page buckets; dedup by id.'''
-    emitted = 0
-    for i, bucket in enumerate(buckets):
-        while cursors[i] < len(bucket):
-            song_info = bucket[cursors[i]]
-            cursors[i] += 1
-            try:
-                ident = str(getattr(song_info, 'identifier', None))
-                with lock:
-                    if ident in seen:
-                        continue
-                    seen.add(ident)
-                token = REGISTRY.add(song_info, source)
-                emit('result', _track_payload(song_info, token))
-                emitted += 1
-            except Exception:
-                continue
-    return emitted
+def resolve_playlist_track(source, track):
+    song = resolve_saved_track({**track, 'source_id': source, 'identifier': track['id']})
+    if song is None or str(song.ext).lower().lstrip('.') not in {
+        'mp3', 'mp4', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'
+    }:
+        return None
+    return _track_payload(song, REGISTRY.add(song, source), source)
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +338,9 @@ def _get_dl(download_id):
 # Flask app + routes
 # ---------------------------------------------------------------------------
 app = Flask(__name__, static_folder=None)
+app.register_blueprint(create_discovery(resolve_playlist_track))
+init_accounts(app)
+init_library(app, REGISTRY, _track_payload, SUPPORTED_SOURCES, resolve_saved_track)
 requests.packages.urllib3.disable_warnings()
 
 

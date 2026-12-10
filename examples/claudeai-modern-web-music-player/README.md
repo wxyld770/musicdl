@@ -29,10 +29,17 @@ python app.py
 
 Use `PORT=8080 python app.py` to pick a different port. Downloaded files are saved under `downloads/<source>/`.
 
+## Accounts and playlists
+
+Guests can search and play music. Register or sign in to save favorites and organize tracks into private playlists. The same track can appear in multiple playlists. Signing into the same server from another device restores access to your library.
+
+Accounts, login sessions, favorites and playlist memberships are stored in `instance/player.sqlite3` inside this example. Set `MUSICDL_DB` to a persistent database path when deploying. Behind an HTTPS reverse proxy, preserve the original Host header and set `MUSICDL_COOKIE_SECURE=1`. When you play a saved track, the player requests a fresh audio URL from its original source.
+
 > ⚠️ You need a network environment that can reach the music platforms. For learning and research only — please respect copyright and each platform's terms of service.
 
 ## Usage
 
+- The home view shows playlists from the selected sources. Select a cover to view its tracks, then select a track to play it here. Previous and next follow the playlist order.
 - Type a keyword in the top bar to search; results stream in one by one.
 - Toggle music sources with the chips at the top (only Migu is on by default).
 - Each row: ▷ play, ⭳ download. Double-clicking a row also plays it.
