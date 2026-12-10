@@ -77,8 +77,8 @@ class PlayerSourceTests(unittest.TestCase):
     def test_favorite_embed_keeps_metadata(self):
         saved = dict(source_id='YouTubeMusicClient', identifier='ABCDEFGHIJK',
                      song_name='Song', singers='Artist', album='Album', duration='3:01')
-        song = SongInfo(identifier=saved['identifier'], song_name='Song Artist', ext='embed')
-        with patch('app.source_results', return_value=(x for x in [song])):
+        with patch('app.source_results') as workers:
             restored = resolve_saved_track(saved)
+            workers.assert_not_called()
         self.assertEqual((restored.song_name, restored.singers, restored.album, restored.duration),
                          ('Song', 'Artist', 'Album', '3:01'))

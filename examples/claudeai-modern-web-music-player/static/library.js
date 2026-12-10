@@ -7,10 +7,10 @@ const library = (() => {
   let user = null, register = false, afterLogin = null, pickTrack = null;
   let favorites = [], libraryRequest = 0;
 
-  async function api(path, method = 'GET', body, signal) {
-    const options = {method, signal, cache: 'no-store'};
+  async function api(path, method = 'GET', body, signal, headers = {}) {
+    const options = {method, signal, headers, cache: 'no-store'};
     if (body !== undefined) {
-      options.headers = {'Content-Type': 'application/json'};
+      options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
     const response = await fetch('/api/' + path, options);
@@ -137,7 +137,8 @@ const library = (() => {
     if (request !== libraryRequest || !panel.open) return;
     const collection = {
       songs,
-      resolve: async (song, signal) => (await api('library/tracks/' + song.id + '/resolve', 'POST', {}, signal)).track
+      resolve: async (song, {signal, prefetch, failedToken}) => (await api('library/tracks/' + song.id + '/resolve', 'POST',
+        failedToken ? {failed_token: failedToken} : {}, signal, prefetch ? {'X-Playback-Intent': 'prefetch'} : {})).track
     };
     $('#libraryMessage').textContent = songs.length ? '' : (isFavorites ? '还没有收藏歌曲' : '这个歌单还没有歌曲');
     songs.forEach((song, i) => {
@@ -147,9 +148,11 @@ const library = (() => {
       detail.textContent = [song.singers, song.source_label].filter(Boolean).join(' · ');
       meta.append(title, detail);
       const removeLabel = isFavorites ? '取消收藏' : '从歌单移除';
-      row.append(meta, button('播放', '▶', async () => {
+      const playButton = button('播放', '▶', async () => {
         if (await selectTrack(collection, i) && request === libraryRequest && panel.open) panel.close();
-      }),
+      });
+      prepareOnIntent(playButton, collection, i);
+      row.append(meta, playButton,
         button('加入歌单', '＋', () => openPicker({track_id: song.id})),
         button(removeLabel, '×', async () => {
           const path = isFavorites ? 'favorites/' + song.id : 'playlists/' + id + '/tracks/' + song.id;
@@ -158,6 +161,7 @@ const library = (() => {
         }));
       rows.append(row);
     });
+    prepareNext(collection, 0, () => request === libraryRequest && panel.open);
   }
 
   $('#libraryBtn').onclick = () => action($('#libraryBtn'), async () => {

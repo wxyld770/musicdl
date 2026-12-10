@@ -100,6 +100,7 @@ function showDiscovery() {
 }
 
 function closePlaylistDetail() {
+  if (detailCollection) playbackCache.cancel(detailCollection);
   detailRequest?.abort();
   detailRequest = detailCollection = null;
   $('#playlistDetail').hidden = true;
@@ -143,10 +144,10 @@ async function openPlaylistDetail(item, source) {
     if (detailRequest !== request) return;
     const songs = items.filter(song => song.id != null && song.song_name);
     const collection = {
-      key: base, songs,
-      resolve: async (song, signal) => {
+      key: base, source: source.id, songs,
+      resolve: async (song, options) => {
         const path = base + '/' + encodeURIComponent(song.id) + '/resolve';
-        return (await requestPlaylist(path, {method: 'POST', signal})).track;
+        return (await requestPlaylist(path, playbackOptions(options))).track;
       }
     };
     detailCollection = collection;
@@ -159,6 +160,7 @@ async function openPlaylistDetail(item, source) {
       button.disabled = song.web_playable === false;
       button.setAttribute('aria-label', [song.song_name, song.singers, button.disabled ? '平台限制播放' : '播放'].filter(Boolean).join(' · '));
       button.onclick = () => selectTrack(collection, index);
+      if (!button.disabled) prepareOnIntent(button, collection, index);
       const num = document.createElement('span'), meta = document.createElement('span');
       const title = document.createElement('strong'), artist = document.createElement('small');
       num.className = 'track-number';
@@ -178,6 +180,7 @@ async function openPlaylistDetail(item, source) {
     });
     $('#playlistTracks').replaceChildren(...rows);
     updateDetailPlayback();
+    prepareNext(collection, 0, () => detailCollection === collection);
   } catch (err) {
     if (detailRequest === request) {
       status.replaceChildren(err.message + ' ', retryButton(() => openPlaylistDetail(item, source)));

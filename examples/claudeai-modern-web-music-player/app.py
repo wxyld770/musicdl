@@ -20,12 +20,13 @@ import json
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from collections import OrderedDict
 from contextlib import closing
 import requests
-from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context
+from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context, has_request_context
 
-from player_sources import EMBED_SOURCES, MAX_SEARCH_SOURCES, SUPPORTED_SOURCES, WEB_FORMATS, source_results
+from player_sources import EMBED_SOURCES, MAX_SEARCH_SOURCES, SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, source_results
+from player_embeds import apple_song_from_metadata, search_embedded
+from playback_registry import TrackRegistry
 from accounts import init_accounts
 from discovery import FETCHERS, create_discovery
 from library_store import init_library
@@ -52,35 +53,6 @@ SEARCH_CONNECTIONS = threading.BoundedSemaphore(3)
 # ---------------------------------------------------------------------------
 # in-memory registry: token -> resolved track (so play/download need no re-search)
 # ---------------------------------------------------------------------------
-class TrackRegistry:
-    def __init__(self, limit=2048):
-        self._lock = threading.Lock()
-        self._tracks = OrderedDict()
-        self._limit = limit
-
-    def add(self, song_info, source):
-        token = uuid.uuid4().hex[:16]
-        headers = dict(song_info.default_download_headers or {})
-        cookies = dict(song_info.default_download_cookies or {})
-        with self._lock:
-            self._tracks[token] = {
-                'song_info': song_info,
-                'source': source,
-                'headers': headers,
-                'cookies': cookies,
-            }
-            if len(self._tracks) > self._limit:
-                self._tracks.popitem(last=False)
-        return token
-
-    def get(self, token):
-        with self._lock:
-            entry = self._tracks.get(token)
-            if entry is not None:
-                self._tracks.move_to_end(token)
-            return entry
-
-
 REGISTRY = TrackRegistry()
 
 
@@ -136,7 +108,7 @@ def search_stream(keyword, sources):
                     if ident in seen:
                         continue
                     seen.add(ident)
-                    token = REGISTRY.add(song, source)
+                    token, song = REGISTRY.publish(song, source)
                     emit('result', _track_payload(song, token, source))
                     count += 1
             except TimeoutError:
@@ -179,15 +151,27 @@ def search_stream(keyword, sources):
     yield f'event: done\ndata: {{"count": {total}}}\n\n'
 
 
-def resolve_saved_track(item):
+def resolve_saved_track(item, *, prefetch=False, trusted_metadata=True):
     '''Refresh expiring playback URLs without substituting another recording.'''
     keyword = f"{item['song_name']} {item['singers']}".strip()
+    if item['source_id'] == 'AppleMusicClient' and item['identifier'] and trusted_metadata:
+        return apple_song_from_metadata(item)
     try:
-        with closing(source_results(item['source_id'], keyword, identifier=item['identifier'], foreground=True)) as songs:
+        priority = {'prefetch': True} if prefetch else {'foreground': True}
+        if trusted_metadata and item['identifier']:
+            priority['metadata'] = item
+        local_embed = item['source_id'] in {'StreetVoiceMusicClient', 'YouTubeMusicClient'}
+        if item['identifier'] and local_embed and trusted_metadata:
+            results = search_embedded(item['source_id'], keyword, item['identifier'], 1)
+        else:
+            # Unknown tokens carry untrusted labels. Verify those against platform search.
+            identifier = None if local_embed and not trusted_metadata else item['identifier']
+            results = source_results(item['source_id'], keyword, identifier=identifier, **priority)
+        with closing(results) as songs:
             for song in songs:
                 if item['identifier']:
                     if str(song.identifier) == item['identifier']:
-                        if item['source_id'] in EMBED_SOURCES:
+                        if item['source_id'] in EMBED_SOURCES and trusted_metadata:
                             for field in ('song_name', 'singers', 'album', 'duration', 'cover_url'):
                                 if item.get(field):
                                     setattr(song, field, item[field])
@@ -201,13 +185,25 @@ def resolve_saved_track(item):
 
 
 def resolve_playlist_track(source, track):
-    song = resolve_saved_track({**track, 'source_id': source, 'identifier': track['id']})
-    if song is None:
+    return resolve_playback({**track, 'source_id': source, 'identifier': str(track['id'])})
+
+
+def resolve_playback(item, *, trusted_metadata=True):
+    source = item['source_id']
+    prefetch = has_request_context() and request.headers.get('X-Playback-Intent') == 'prefetch'
+    body = request.get_json(silent=True) if has_request_context() else None
+    failed = body.get('failed_token') if isinstance(body, dict) else None
+
+    def load():
+        song = resolve_saved_track(item, prefetch=prefetch, trusted_metadata=trusted_metadata)
+        if song is not None:
+            ext = str(song.ext).lower().lstrip('.')
+            if ext in WEB_FORMATS or (ext == 'embed' and source in EMBED_SOURCES):
+                return song
         return None
-    ext = str(song.ext).lower().lstrip('.')
-    if ext not in WEB_FORMATS and not (ext == 'embed' and source in EMBED_SOURCES):
-        return None
-    return _track_payload(song, REGISTRY.add(song, source), source)
+
+    result = REGISTRY.resolve(source, item['identifier'], load, failed_token=failed, prefetch=prefetch)
+    return _track_payload(result[1], result[0], source) if result else None
 
 
 # ---------------------------------------------------------------------------
@@ -289,8 +285,46 @@ def _get_dl(download_id):
 app = Flask(__name__, static_folder=None)
 app.register_blueprint(create_discovery(resolve_playlist_track))
 init_accounts(app)
-init_library(app, REGISTRY, _track_payload, SUPPORTED_SOURCES, resolve_saved_track)
+init_library(app, REGISTRY, _track_payload, SUPPORTED_SOURCES, resolve_playback)
 requests.packages.urllib3.disable_warnings()
+
+
+@app.errorhandler(PrefetchBusy)
+def prefetch_busy(error):
+    return jsonify(error='预加载繁忙'), 429
+
+
+@app.post('/api/playback/resolve')
+def api_recover_search_track():
+    if request.content_length is not None and request.content_length > 8192:
+        return jsonify(error='曲目信息过长'), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error='曲目信息无效'), 400
+    token = data.get('failed_token')
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{16}', token):
+        return jsonify(error='播放标识无效'), 400
+    entry = REGISTRY.get(token)
+    if entry:
+        song, source = entry['song_info'], entry['source']
+        item = _track_payload(song, token, source)
+    else:
+        source, identifier = data.get('source_id'), data.get('identifier')
+        if (not isinstance(source, str) or source not in SUPPORTED_SOURCES
+                or not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identifier)):
+            return jsonify(error='曲目标识无效，请重新搜索'), 400
+        item = {'source_id': source, 'identifier': identifier}
+        for field in ('song_name', 'singers', 'album'):
+            value = data.get(field, '')
+            if not isinstance(value, str) or len(value) > 256 or (value and not value.isprintable()):
+                return jsonify(error='曲目信息无效'), 400
+            item[field] = value
+        if not item['song_name'].strip():
+            return jsonify(error='缺少曲名'), 400
+    track = resolve_playback(item, trusted_metadata=bool(entry))
+    if track is None:
+        return jsonify(error='该音源暂时没有可用的播放地址'), 502
+    return jsonify(track=track)
 
 
 @app.route('/')
@@ -350,6 +384,7 @@ def api_stream(token):
     song = entry['song_info']
     url = getattr(song, 'download_url', None)
     if not isinstance(url, str) or not url.startswith('http'):
+        REGISTRY.invalidate(token)
         return 'no audio url', 404
 
     upstream_headers = dict(entry['headers'])
@@ -363,6 +398,11 @@ def api_stream(token):
     except Exception as err:
         return f'upstream error: {err}', 502
 
+    if up.status_code in (401, 403, 404, 410) or up.headers.get('Content-Type', '').lower().startswith('text/html'):
+        up.close()
+        REGISTRY.invalidate(token)
+        return jsonify(error='播放地址已失效'), 410
+
     ext = (str(song.ext) or 'mp3').lstrip('.').lower()
     resp_headers = {
         'Content-Type': RESULT_EXT_TO_MIME.get(ext, 'application/octet-stream'),
@@ -375,7 +415,8 @@ def api_stream(token):
 
     def generate():
         try:
-            for chunk in up.iter_content(chunk_size=64 * 1024):
+            # Forward the first audio frame without waiting for a full 64 KiB.
+            for chunk in up.iter_content(chunk_size=8 * 1024):
                 if chunk:
                     yield chunk
         finally:

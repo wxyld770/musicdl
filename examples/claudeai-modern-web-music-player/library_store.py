@@ -225,11 +225,10 @@ def init_library(app, registry, track_payload, source_labels, resolve_track):
     @require_user
     def resolve_saved_track(track_id):
         track = _track(track_id)
-        song = resolve_track(track)
-        if song is None:
+        payload = resolve_track(track)
+        if payload is None:
             label = track.get('source_label') or '此音源'
             abort(502, f'未获取到{label}的可用播放地址，可切换音源搜索这首歌')
-        token = registry.add(song, track['source_id'])
-        return jsonify(track=track_payload(song, token))
+        return jsonify(track=payload)
 
     app.register_blueprint(library)

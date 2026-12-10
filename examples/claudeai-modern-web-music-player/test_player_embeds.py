@@ -38,9 +38,9 @@ class PlayerIntegrationTests(unittest.TestCase):
     def test_playback_cache_keeps_recently_used_tokens(self):
         registry = TrackRegistry(limit=2)
         source = 'StreetVoiceMusicClient'
-        song = next(search_embedded(source, 'Song', '42', 1))
-        recent, old = registry.add(song, source), registry.add(song, source)
+        songs = [next(search_embedded(source, 'Song', identifier, 1)) for identifier in ('42', '43', '44')]
+        recent, old = registry.add(songs[0], source), registry.add(songs[1], source)
         registry.get(recent)
-        registry.add(song, source)
+        registry.add(songs[2], source)
         self.assertIsNotNone(registry.get(recent))
         self.assertIsNone(registry.get(old))

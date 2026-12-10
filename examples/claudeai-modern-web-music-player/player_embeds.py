@@ -10,6 +10,28 @@ from bs4 import BeautifulSoup
 from musicdl.modules.utils.data import SongInfo
 
 
+def apple_song_from_metadata(item):
+    """Build the official player for a catalog track already known to the server."""
+    identifier = str(item.get('identifier', ''))
+    if not re.fullmatch(r'[0-9]{1,20}', identifier):
+        return None
+    def label(key):
+        value = item.get(key)
+        return ' '.join(value.split())[:512] if isinstance(value, str) else ''
+    cover = label('cover_url')
+    try:
+        parsed = urlsplit(cover)
+        if (parsed.scheme != 'https' or not (parsed.hostname or '').endswith('.mzstatic.com')
+                or parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443)):
+            cover = ''
+    except ValueError:
+        cover = ''
+    return SongInfo(source='AppleMusicClient', identifier=identifier, ext='embed',
+                    song_name=label('song_name'), singers=label('singers'), album=label('album'),
+                    duration=label('duration'), cover_url=cover,
+                    raw_data={'embed_url': 'https://embed.music.apple.com/hk/song/' + identifier})
+
+
 def _apple_songs(keyword, identifier, limit):
     params = {'entity': 'song', 'country': 'hk', 'limit': limit}
     if identifier:

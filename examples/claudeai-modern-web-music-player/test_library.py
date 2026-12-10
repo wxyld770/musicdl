@@ -30,9 +30,8 @@ class LibraryTests(unittest.TestCase):
         source = 'TestMusicClient'
         registry = Mock()
         registry.get.return_value = {'song_info': self.song, 'source': source}
-        registry.add.return_value = 'resolved-token'
         labels = {source: {'short': 'Test', 'label': 'Test Music'}}
-        self.resolve = Mock(return_value=self.song)
+        self.resolve = Mock(return_value={**vars(self.song), 'token': 'resolved-token'})
 
         def payload(song, token, source=None):
             return {**vars(song), 'token': token}

@@ -6,7 +6,7 @@
 const $ = (s) => document.querySelector(s);
 const audio = $('#audio');
 const tracks = new Map();          // token -> payload
-let searchCollection = {songs: []};
+let searchCollection = {songs: [], resolve: resolveSearchSong};
 let playback = null, pendingPlayback = null;
 let currentToken = null;
 let searchES = null;
@@ -137,7 +137,7 @@ function runSearch(q = $('#searchInput').value.trim()) {
   $('#backToDiscovery').hidden = false;
   $('.results-wrap').scrollTop = 0;
   tracks.clear();
-  searchCollection = {songs: []};
+  searchCollection = {songs: [], resolve: resolveSearchSong};
   $('#results').innerHTML = '';
   $('#placeholder').hidden = true;
   $('#resultsHead').hidden = false;
@@ -161,6 +161,7 @@ function runSearch(q = $('#searchInput').value.trim()) {
     if (searchES !== es) return;
     const t = JSON.parse(ev.data);
     tracks.set(t.token, t);
+    playbackCache.remember(playbackCache.key(searchCollection, t), t);
     searchCollection.songs.push(t);
     addRow(t, searchCollection.songs.length - 1);
     count++;
@@ -262,12 +263,48 @@ function embedAddress(value) {
   throw new Error('平台播放器地址无效');
 }
 
+async function resolveSearchSong(song, {signal, failedToken}) {
+  if (!failedToken) return song;
+  const {source_id, identifier, song_name, singers, album} = song;
+  const data = await requestPlaylist('/api/playback/resolve', {
+    method: 'POST', signal, headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({source_id, identifier, song_name, singers, album, failed_token: failedToken})
+  });
+  return data.track;
+}
+
+function prepareNext(collection, start, allowed) {
+  let index = start;
+  while (collection.songs[index]?.web_playable === false) index++;
+  playbackCache.schedule(collection, index, 400, () => !pendingPlayback && allowed());
+}
+
+function prepareOnIntent(button, collection, index) {
+  const schedule = () => playbackCache.schedule(collection, index, 350, () =>
+    !pendingPlayback && button.isConnected && (button.matches(':hover') || button.matches(':focus-visible')));
+  let moved = false;
+  button.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse' && !moved) { moved = true; schedule(); }
+  });
+  button.addEventListener('pointerleave', () => { moved = false; });
+  button.addEventListener('focus', () => { if (button.matches(':focus-visible')) schedule(); });
+}
+
 function clearEmbed() {
   $('#embedPlayer').replaceChildren();
   $('#embedActions').replaceChildren();
   $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = true;
   delete document.body.dataset.embed;
   $('#playBtn').disabled = false;
+}
+
+function playAudio(attempt) {
+  audio.play().catch(err => {
+    if (playback !== attempt || err.name === 'AbortError') return;
+    if (err.name === 'NotAllowedError') toast('请点击播放按钮继续');
+    else if (audio.error) recoverMedia(attempt);
+    else toast('无法播放该曲目');
+  });
 }
 
 function play(token) {
@@ -300,7 +337,7 @@ function play(token) {
     if (audioCtx.state === 'suspended') audioCtx.resume();
     if (vizRAF === null) drawViz();
     audio.src = `/api/stream/${token}`;
-    audio.play().catch(err => { if (currentToken === token && err.name !== 'AbortError') toast('无法播放该曲目'); });
+    playAudio(playback);
     loadLyrics(token);
   }
 
@@ -322,36 +359,67 @@ function play(token) {
 
 }
 
-async function selectTrack(collection, index) {
+async function selectTrack(collection, index, failedToken = null) {
   const song = collection.songs[index];
   if (!song || song.web_playable === false) return false;
+  const id = playbackCache.key(collection, song);
+  if (pendingPlayback?.id === id && !failedToken) return false;
+  playbackCache.cancel();
   pendingPlayback?.controller.abort();
-  const request = {collection, index, controller: new AbortController()};
+  const request = {collection, index, id, recovered: !!failedToken, controller: new AbortController()};
   pendingPlayback = request;
   updateDetailPlayback();
+  let loading;
   try {
     if (!song.embed_url && (window.AudioContext || window.webkitAudioContext)) {
       ensureAudioGraph();
       if (audioCtx.state === 'suspended') audioCtx.resume();
     }
-    let t = song;
-    if (collection.resolve) {
-      toast('正在获取播放地址…');
-      t = await collection.resolve(song, request.controller.signal);
+    if (!failedToken && playback?.id === id && !audio.error && audio.getAttribute('src') && !document.body.dataset.embed) {
+      request.token = currentToken;
+      playback = request;
+      audio.currentTime = 0;
+      playAudio(request);
+      return true;
+    }
+    if (failedToken) playbackCache.forget(id);
+    let t = playbackCache.get(id) || (!failedToken && song.token ? song : null);
+    if (!t) {
+      loading = setTimeout(() => { if (pendingPlayback === request) toast('正在获取播放地址…'); }, 300);
+      t = await playbackCache.resolve(id, collection, song, {signal: request.controller.signal, failedToken});
     }
     if (pendingPlayback !== request) return false;
     tracks.set(t.token, t);
-    play(t.token);
+    request.token = t.token;
     playback = request;
+    play(t.token);
+    if (t.embed_url) prepareNext(collection, index + 1, () => playback === request);
     return true;
   } catch (err) {
     if (pendingPlayback === request) toast(err.message || '无法播放该曲目');
     return false;
   } finally {
+    clearTimeout(loading);
     if (pendingPlayback === request) pendingPlayback = null;
     updateDetailPlayback();
   }
 }
+
+function recoverMedia(attempt) {
+  if (!attempt || playback !== attempt || attempt.token !== currentToken || pendingPlayback || !audio.error || audio.error.code === 1) return;
+  playbackCache.forget(attempt.id);
+  if (attempt.recovered) { toast('无法播放该曲目，请重试或切换音源'); return; }
+  attempt.recovered = true;
+  selectTrack(attempt.collection, attempt.index, attempt.token);
+}
+
+audio.addEventListener('error', () => recoverMedia(playback));
+audio.addEventListener('playing', () => {
+  const attempt = playback;
+  if (!attempt || attempt.token !== currentToken || attempt.preparedNext) return;
+  attempt.preparedNext = true;
+  prepareNext(attempt.collection, attempt.index + 1, () => playback === attempt);
+});
 
 function step(dir, auto = false) {
   if (auto && pendingPlayback) return;
@@ -364,7 +432,8 @@ function step(dir, auto = false) {
 
 $('#playBtn').onclick = () => {
   if (!currentToken) { if (!pendingPlayback) selectTrack(searchCollection, 0); return; }
-  if (audio.paused) { if (audioCtx?.state === 'suspended') audioCtx.resume(); audio.play(); }
+  if (audio.error && playback) { selectTrack(playback.collection, playback.index, currentToken); return; }
+  if (audio.paused) { if (audioCtx?.state === 'suspended') audioCtx.resume(); playAudio(playback); }
   else audio.pause();
 };
 $('#prevBtn').onclick = () => step(-1);

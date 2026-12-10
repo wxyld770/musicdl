@@ -2,12 +2,14 @@
 
 import logging
 import multiprocessing
+import re
 import threading
 import time
 from contextlib import ExitStack
 from urllib.parse import urlsplit
 
 from musicdl.modules.utils.data import SongInfo
+from musicdl.modules.utils.misc import usesearchheaderscookies
 
 
 # Order doubles as scheduling priority when the user selects every platform.
@@ -47,6 +49,13 @@ MAX_SEARCH_SOURCES = MAX_CONCURRENT_SOURCES - 1
 PER_SOURCE_TIMEOUT = 35
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT_SOURCES)
 _search_slots = threading.BoundedSemaphore(MAX_SEARCH_SOURCES)
+_prefetch_slot = threading.BoundedSemaphore(1)
+
+
+class PrefetchBusy(Exception):
+    """Background work yields immediately when no search capacity is available."""
+
+
 _context = multiprocessing.get_context('forkserver' if 'forkserver' in multiprocessing.get_all_start_methods() else 'spawn')
 if _context.get_start_method() == 'forkserver':
     # Load read-only dependencies in a clean interpreter, before starting any worker threads.
@@ -87,7 +96,35 @@ def _build_client(source):
     return client
 
 
-def _search_source(connection, source, keyword, identifier):
+_TRACK_ID_FIELDS = {'KuwoMusicClient': 'musicrid', 'NeteaseMusicClient': 'id', 'QQMusicClient': 'mid'}
+
+
+@usesearchheaderscookies
+def _resolve_catalog_id(client, source, identifier, metadata):
+    pattern = r'[a-zA-Z0-9]{1,32}' if source == 'QQMusicClient' else r'[0-9]{1,24}'
+    identifier = str(identifier)
+    if not re.fullmatch(pattern, identifier):
+        return None
+
+    row = {_TRACK_ID_FIELDS[source]: int(identifier) if source == 'NeteaseMusicClient' else identifier}
+    if metadata and metadata.get('song_name'):
+        title, artist = metadata['song_name'], metadata.get('singers') or ''
+        album, cover = metadata.get('album') or '', metadata.get('cover_url') or ''
+        duration = 0
+        parts = str(metadata.get('duration') or '').split(':')
+        if len(parts) <= 3 and all(re.fullmatch(r'[0-9]{1,4}', part) for part in parts):
+            for part in parts:
+                duration = duration * 60 + int(part)
+        if source == 'KuwoMusicClient':
+            row.update(name=title, artist=artist, album=album, pic=cover, duration=duration)
+        elif source == 'NeteaseMusicClient':
+            row.update(name=title, ar=[{'name': artist}], al={'name': album, 'picUrl': cover}, dt=duration * 1000)
+        # QQ's official resolver looks up the media ID for this recording by song MID.
+    song = client._parsewithofficialapiv1(row, request_overrides={'timeout': (3, 6)})
+    return song if song.with_valid_download_url and str(song.identifier) == identifier else None
+
+
+def _search_source(connection, source, keyword, identifier, metadata=None):
     """Send compact, playable tracks as upstream appends them to its result list."""
     try:
         if source in EMBED_SOURCES:
@@ -119,7 +156,11 @@ def _search_source(connection, source, keyword, identifier):
                     super().append(track)
 
         results = Results()
-        if source == 'MiguMusicClient' and identifier:
+        if identifier and source in _TRACK_ID_FIELDS:
+            song = _resolve_catalog_id(client, source, identifier, metadata)
+            if song is not None:
+                results.append(song)
+        elif source == 'MiguMusicClient' and identifier:
             song = client.resolve_track(keyword, identifier)
             if song is not None:
                 results.append(song)
@@ -138,21 +179,34 @@ def _search_source(connection, source, keyword, identifier):
         connection.close()
 
 
-def source_results(source, keyword, *, identifier=None, foreground=False, cancelled=None):
+def source_results(source, keyword, *, identifier=None, foreground=False, cancelled=None, prefetch=False, metadata=None):
     """Keep the worker slot until a slow, blocked or cancelled client has exited."""
     queued_until = time.monotonic() + PER_SOURCE_TIMEOUT
     with ExitStack() as acquired:
-        for slot in ((_slots,) if foreground else (_search_slots, _slots)):
+        slots = (_slots,) if foreground else (_search_slots, _slots)
+        if prefetch:
+            slots = (_prefetch_slot, _search_slots, _slots)
+        for slot in slots:
+            if prefetch:
+                if not slot.acquire(blocking=False):
+                    raise PrefetchBusy
+                acquired.callback(slot.release)
+                continue
             while not slot.acquire(timeout=0.2):
                 if cancelled and cancelled.is_set():
                     return
                 if time.monotonic() >= queued_until:
                     raise TimeoutError
             acquired.callback(slot.release)
+        if prefetch:
+            if not _slots.acquire(blocking=False):
+                raise PrefetchBusy
+            _slots.release()
         if cancelled and cancelled.is_set():
             return
         reader, writer = _context.Pipe(duplex=False)
-        worker = _context.Process(target=_search_source, args=(writer, source, keyword, identifier), daemon=True)
+        worker = _context.Process(target=_search_source, args=(writer, source, keyword, identifier),
+                                  kwargs={'metadata': metadata} if metadata else {}, daemon=True)
         try:
             worker.start()
             writer.close()
