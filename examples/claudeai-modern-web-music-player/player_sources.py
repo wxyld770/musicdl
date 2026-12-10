@@ -39,8 +39,19 @@ SOURCE_NAMES = {
     'SunoMusicClient': ('Suno', 'Suno'),
     'WikimediaCommonsMusicClient': ('维基共享资源', 'Wikimedia'),
 }
+# Search order is separate from the source picker order. The first wave favors
+# domestic catalogs so a search can show useful results before slower foreign
+# providers finish.
+DOMESTIC_SEARCH_ORDER = (
+    'KuwoMusicClient', 'MiguMusicClient', 'QQMusicClient', 'NeteaseMusicClient',
+    'KugouMusicClient', 'BilibiliMusicClient', 'QianqianMusicClient',
+    'XimalayaMusicClient', 'LizhiMusicClient', 'QingtingMusicClient',
+    'LRTSMusicClient', 'FiveSingMusicClient', 'BodianMusicClient',
+)
 SUPPORTED_SOURCES = {key: {'label': label, 'short': short, 'default': True}
                      for key, (label, short) in SOURCE_NAMES.items()}
+SEARCH_SOURCE_ORDER = [source for source in DOMESTIC_SEARCH_ORDER if source in SUPPORTED_SOURCES]
+SEARCH_SOURCE_ORDER.extend(source for source in SOURCE_NAMES if source not in SEARCH_SOURCE_ORDER)
 EMBED_SOURCES = {'AppleMusicClient', 'YouTubeMusicClient', 'StreetVoiceMusicClient'}
 WEB_FORMATS = {'mp3', 'mp4', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'}
 SEARCH_SIZE_PER_SOURCE = 8

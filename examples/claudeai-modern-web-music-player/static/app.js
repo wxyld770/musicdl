@@ -456,9 +456,15 @@ audio.addEventListener('play', () => syncPlayIcon(true));
 audio.addEventListener('pause', () => syncPlayIcon(false));
 
 function syncPlayIcon(playing) {
-  $('.ic-play').style.display = playing ? 'none' : 'block';
-  $('.ic-pause').style.display = playing ? 'block' : 'none';
+  const playIcon = $('.ic-play');
+  const pauseIcon = $('.ic-pause');
+  playIcon.hidden = playing;
+  pauseIcon.hidden = !playing;
+  $('#playBtn').setAttribute('aria-label', playing ? '暂停' : '播放');
 }
+
+// Keep the initial idle player in a single, deterministic state.
+syncPlayIcon(false);
 
 /* time + seek */
 audio.addEventListener('loadedmetadata', () => { $('#durTime').textContent = fmt(audio.duration); });

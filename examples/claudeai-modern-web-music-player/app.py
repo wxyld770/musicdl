@@ -24,7 +24,8 @@ from contextlib import closing
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context, has_request_context
 
-from player_sources import EMBED_SOURCES, MAX_SEARCH_SOURCES, SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, source_results
+from player_sources import (EMBED_SOURCES, MAX_SEARCH_SOURCES, SEARCH_SOURCE_ORDER,
+                            SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, source_results)
 from player_embeds import apple_song_from_metadata, search_embedded
 from playback_registry import TrackRegistry
 from accounts import init_accounts
@@ -122,7 +123,7 @@ def search_stream(keyword, sources):
                 if active['n'] == 0:
                     out.put(None)  # sentinel: all sources finished
 
-    valid = [s for s in SOURCE_ORDER if s in sources]
+    valid = [s for s in SEARCH_SOURCE_ORDER if s in sources]
     if not valid:
         yield 'event: done\ndata: {"count": 0}\n\n'
         return

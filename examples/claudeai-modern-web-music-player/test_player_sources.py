@@ -18,6 +18,17 @@ def stalled_worker(connection, source, keyword, identifier):
 
 
 class PlayerSourceTests(unittest.TestCase):
+    def test_search_order_starts_with_domestic_catalogs(self):
+        self.assertEqual(
+            player_sources.SEARCH_SOURCE_ORDER[:5],
+            ['KuwoMusicClient', 'MiguMusicClient', 'QQMusicClient',
+             'NeteaseMusicClient', 'KugouMusicClient'],
+        )
+        domestic = set(player_sources.DOMESTIC_SEARCH_ORDER)
+        first_foreign = next(source for source in player_sources.SEARCH_SOURCE_ORDER
+                             if source not in domestic)
+        self.assertTrue(first_foreign in {'AppleMusicClient', 'YouTubeMusicClient'})
+
     def test_ximalaya_uses_audio_from_public_search_results(self):
         client = player_sources._build_client('XimalayaMusicClient')
         public_url = 'https://audio.example.test/free.mp3'
