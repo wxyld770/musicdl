@@ -1,0 +1,89 @@
+musicdl/modules/audiobooks/ximalaya.py
+  s_b7b3f8c831bd58::t_40e3ac4eed6a1a 38,40,128-134,148-149,246
+examples/claudeai-modern-web-music-player/discovery_apple.py
+  s_b7b3f8c831bd58::t_939b7051cdf0db 1-2,5-11,16-17,20-26,36-52
+  s_b7b3f8c831bd58::t_92082b1d4571bc 3-4,12-15,18-19,27-35
+examples/claudeai-modern-web-music-player/static/discovery.js
+  s_b7b3f8c831bd58::t_94fcde0887790b 70-72,74,79-83
+examples/claudeai-modern-web-music-player/app.py
+  s_b7b3f8c831bd58::t_b40300099efbef 23,56,58-59,72-73,78-81
+  s_b7b3f8c831bd58::t_cdf27cbc8c3eea 28,45-46,48-49,159,186,327-328,336-339,348-349
+  s_b7b3f8c831bd58::t_7c23a96464832c 93,109-111,422-423
+  s_b7b3f8c831bd58::t_d1a5db02368b61 205-208
+  s_b7b3f8c831bd58::t_59e771cd315699 190-193,321-323
+  s_b7b3f8c831bd58::t_ba2230bcd1f3b9 22,24,30,42,63-64,121,134,162-179,187-189,194-196,198,310-311
+examples/claudeai-modern-web-music-player/static/app.js
+  s_b7b3f8c831bd58::t_9aef3f4774e28d 224-226,255-259,261-266,269-272,276,278-288,290,293-305,333-336,345,372-385
+  s_b7b3f8c831bd58::t_1bd422f572839c 267-268,291-292
+  s_b7b3f8c831bd58::t_a96f8f8db8cacc 19-72,83,88-89,91,95-96,100-101,612
+  s_b7b3f8c831bd58::t_a8b80b94e1465e 260,289
+examples/claudeai-modern-web-music-player/player_sources.py
+  s_b7b3f8c831bd58::t_40e3ac4eed6a1a 71-72
+  s_b7b3f8c831bd58::t_70977f508f4097 21
+  s_b7b3f8c831bd58::t_a8b80b94e1465e 22,42
+  s_b7b3f8c831bd58::t_686c243cfec9a2 1-6,8-19,23-41,43-45,47-48,50,54-70,73,75,87-92,100-140,142-143,152-184
+  s_b7b3f8c831bd58::t_0bbdbc82c2c673 7,46,49,51-53,74,76-86,141,144-151
+  s_b7b3f8c831bd58::t_7c23a96464832c 20,93-99
+examples/claudeai-modern-web-music-player/player_embeds.py
+  s_b7b3f8c831bd58::t_50aecfa92b56e2 1-2,4-7,9-49,75,79-87
+  s_b7b3f8c831bd58::t_70977f508f4097 3,88-114
+  s_b7b3f8c831bd58::t_a8b80b94e1465e 8,50-74,76-78
+examples/claudeai-modern-web-music-player/discovery_streetvoice.py
+  s_b7b3f8c831bd58::t_22c2696cbc109f 1-76
+examples/claudeai-modern-web-music-player/discovery.py
+  s_b7b3f8c831bd58::t_0c5345bd1b64ce 118-119
+  s_b7b3f8c831bd58::t_b40300099efbef 10,17,25
+  s_b7b3f8c831bd58::t_22c2696cbc109f 13,22,30,86-88
+musicdl/modules/sources/migu.py
+  s_b7b3f8c831bd58::t_6300a5b25121aa 76,79-82,84-93,95-97,100,111-127,192
+examples/claudeai-modern-web-music-player/test_apple_chart.py
+  s_b7b3f8c831bd58::t_939b7051cdf0db 1-7,12-23,25-26,39-46
+  s_b7b3f8c831bd58::t_92082b1d4571bc 8-11,24,27-38
+examples/claudeai-modern-web-music-player/static/index.html
+  s_b7b3f8c831bd58::t_9aef3f4774e28d 118,128
+  s_b7b3f8c831bd58::t_1bd422f572839c 127
+  s_b7b3f8c831bd58::t_1575d6b463cc36 38-49
+examples/claudeai-modern-web-music-player/test_discovery.py
+  s_b7b3f8c831bd58::t_0c5345bd1b64ce 75-77
+examples/claudeai-modern-web-music-player/test_migu_urls.py
+  s_b7b3f8c831bd58::t_c13e0148cd6a92 1-67
+examples/claudeai-modern-web-music-player/static/style.css
+  s_b7b3f8c831bd58::t_a8b80b94e1465e 161-162
+  s_b7b3f8c831bd58::t_1bd422f572839c 164,169-171,178-179
+  s_b7b3f8c831bd58::t_db539657c2fc22 160,163,165-168,172-177,180
+  s_b7b3f8c831bd58::t_a8011d09f3ab5b 62-81,361-364
+examples/claudeai-modern-web-music-player/library_store.py
+  s_b7b3f8c831bd58::t_0c5345bd1b64ce 230-231
+examples/claudeai-modern-web-music-player/test_player_sources.py
+  s_b7b3f8c831bd58::t_6c4056fcfc45b2 21-33
+  s_b7b3f8c831bd58::t_e89ea862d12071 1-6,8-10,12-20,34-49,76-84
+  s_b7b3f8c831bd58::t_7c9a97eed18980 7,11,50-75
+examples/claudeai-modern-web-music-player/README.zh-CN.md
+  s_b7b3f8c831bd58::t_b40300099efbef 20
+  s_b7b3f8c831bd58::t_36e7a826c0df0f 10,19,26-29,48,50,66,68,72,76
+examples/claudeai-modern-web-music-player/test_library.py
+  s_b7b3f8c831bd58::t_0c5345bd1b64ce 64-71
+examples/claudeai-modern-web-music-player/README.md
+  s_b7b3f8c831bd58::t_36e7a826c0df0f 10,17,24-27,44,46,62,64,68,72
+  s_b7b3f8c831bd58::t_b40300099efbef 18
+examples/claudeai-modern-web-music-player/test_player_embeds.py
+  s_b7b3f8c831bd58::t_b40300099efbef 1-46
+examples/claudeai-modern-web-music-player/test_streetvoice.py
+  s_b7b3f8c831bd58::t_20d5206756688e 1-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "f116476e10cf592aa56e149f2ea11b45f7c75382",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
