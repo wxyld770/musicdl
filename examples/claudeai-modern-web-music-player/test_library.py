@@ -61,6 +61,14 @@ class LibraryTests(unittest.TestCase):
             with self.subTest(method=method, path=path):
                 self.assertEqual(self.owner.open(path, method=method).status_code, 401)
 
+    def test_saved_track_without_playback_url_names_the_source(self):
+        self.register_owner()
+        item = self.owner.post('/api/favorites', json={'token': 'search-token'}).json['item']
+        self.resolve.return_value = None
+        failed = self.owner.post(f"/api/library/tracks/{item['id']}/resolve")
+        self.assertEqual(failed.status_code, 502)
+        self.assertIn('未获取到Test Music的可用播放地址', failed.json['error'])
+
     def test_accounts_have_separate_libraries(self):
         self.register_owner()
         first = self.create_playlist(self.owner, 'Shared name')

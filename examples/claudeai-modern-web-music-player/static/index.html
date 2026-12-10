@@ -35,8 +35,18 @@
 </header>
 
 <div class="sourcebar">
-  <span class="sourcebar-label">音乐源</span>
-  <div class="chips" id="chips"></div>
+  <details class="source-picker" id="sourcePicker">
+    <summary>音乐源 <span id="sourceCount"></span></summary>
+    <div class="source-panel">
+      <div class="source-tools">
+        <input id="sourceFilter" type="search" aria-label="筛选音乐源" placeholder="筛选音乐源" autocomplete="off">
+        <button type="button" id="selectAllSources" disabled>全选</button>
+        <button type="button" id="clearSources" disabled>清空</button>
+      </div>
+      <div class="chips" id="chips" role="group" aria-label="搜索使用的音乐源"></div>
+      <p id="noMatchingSources" hidden>没有匹配的音乐源</p>
+    </div>
+  </details>
   <span class="sourcebar-hint" id="searchStatus"></span>
 </div>
 
@@ -105,6 +115,7 @@
     <button class="np-lyric-btn" id="lyricsToggle" title="歌词">词</button>
   </div>
 
+  <div id="embedPlayer" hidden></div>
   <div class="np-center">
     <div class="transport">
       <button id="prevBtn" class="t-btn" aria-label="上一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M7 5v14M19 5L9 12l10 7z" fill="currentColor"/></svg></button>
@@ -113,6 +124,8 @@
         <svg class="ic-pause" viewBox="0 0 24 24" width="22" height="22" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
       </button>
       <button id="nextBtn" class="t-btn" aria-label="下一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M17 5v14M5 5l10 7L5 19z" fill="currentColor"/></svg></button>
+      <div id="embedActions" hidden></div>
+      <button id="closeEmbed" class="t-btn" aria-label="关闭平台播放器" title="关闭平台播放器" hidden>×</button>
     </div>
     <div class="seek">
       <span class="time" id="curTime">0:00</span>

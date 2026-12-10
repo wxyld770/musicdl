@@ -227,7 +227,8 @@ def init_library(app, registry, track_payload, source_labels, resolve_track):
         track = _track(track_id)
         song = resolve_track(track)
         if song is None:
-            abort(502, '当前无法取得这首歌的音源，请稍后重试')
+            label = track.get('source_label') or '此音源'
+            abort(502, f'未获取到{label}的可用播放地址，可切换音源搜索这首歌')
         token = registry.add(song, track['source_id'])
         return jsonify(track=track_payload(song, token))
 

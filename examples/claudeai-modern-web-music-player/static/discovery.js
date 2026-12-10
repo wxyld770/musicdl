@@ -67,16 +67,20 @@ async function loadDiscoveryGroup(source, group) {
 }
 
 function showDiscovery() {
-  const selected = new Set(activeSources());
+  const active = new Set(activeSources());
+  const selected = sources.filter(source => active.has(source.id) && source.discovery);
+  const visible = new Set(selected.map(source => source.id));
   for (const [id, group] of discoveryGroups) {
-    if (selected.has(id)) continue;
+    if (visible.has(id)) continue;
     group.controller.abort();
     group.section.remove();
     discoveryGroups.delete(id);
   }
-  $('#discoveryStatus').textContent = selected.size ? '' : '请选择音乐源以查看热门歌单';
-  for (const source of sources) {
-    if (!selected.has(source.id)) continue;
+  let message = '';
+  if (!active.size) message = '请选择音乐源以查看热门歌单';
+  else if (!selected.length) message = '所选音乐源暂未提供热门歌单，可以直接搜索歌曲。';
+  $('#discoveryStatus').textContent = message;
+  for (const source of selected) {
     let group = discoveryGroups.get(source.id);
     if (!group) {
       const section = document.createElement('section'), title = document.createElement('h3');

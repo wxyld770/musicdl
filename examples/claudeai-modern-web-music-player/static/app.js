@@ -16,6 +16,60 @@ let searchQuery = '';
 /* ------------------------------------------------------------------ */
 /* sources / chips                                                     */
 /* ------------------------------------------------------------------ */
+const preferenceKey = 'soundtrack.selectedSources';
+const sourcePicker = $('#sourcePicker');
+function savedSources() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(preferenceKey));
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? new Set(ids) : null;
+  } catch { return null; }
+}
+function updateSourceControls() {
+  const count = activeSources().length;
+  $('#sourceCount').textContent = count + ' / ' + sources.length;
+  $('#selectAllSources').disabled = count === sources.length;
+  $('#clearSources').disabled = count === 0;
+}
+function setChip(chip, enabled) {
+  chip.classList.toggle('on', enabled);
+  chip.setAttribute('aria-pressed', String(enabled));
+}
+function sourceSelectionChanged() {
+  const ids = activeSources();
+  try {
+    if (ids.length === sources.length) localStorage.removeItem(preferenceKey);
+    else localStorage.setItem(preferenceKey, JSON.stringify(ids));
+  } catch { /* Keep the selection for the current page when storage is unavailable. */ }
+  updateSourceControls();
+  if (searchQuery) runSearch(searchQuery);
+  else if (!$('#playlistDetail').hidden) goHome();
+  else showDiscovery();
+}
+for (const [button, enabled] of [[$('#selectAllSources'), true], [$('#clearSources'), false]]) {
+  button.onclick = () => {
+    for (const chip of $('#chips').children) setChip(chip, enabled);
+    sourceSelectionChanged();
+  };
+}
+function filterSources() {
+  const query = $('#sourceFilter').value.trim().toLowerCase();
+  let matches = 0;
+  for (const chip of $('#chips').children) {
+    chip.hidden = !chip.dataset.filter.includes(query);
+    if (!chip.hidden) matches++;
+  }
+  $('#noMatchingSources').hidden = !sources.length || matches !== 0;
+}
+$('#sourceFilter').oninput = filterSources;
+document.addEventListener('pointerdown', event => {
+  if (sourcePicker.open && !sourcePicker.contains(event.target)) sourcePicker.open = false;
+});
+sourcePicker.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && sourcePicker.open) {
+    sourcePicker.open = false;
+    sourcePicker.querySelector('summary').focus();
+  }
+});
 async function loadSources() {
   $('#discoveryStatus').textContent = '正在加载音乐源…';
   try {
@@ -26,24 +80,25 @@ async function loadSources() {
     $('#discoveryStatus').replaceChildren('音乐源加载失败。', retryButton(loadSources));
     return;
   }
-  const wrap = $('#chips');
+  const wrap = $('#chips'), saved = savedSources();
   wrap.innerHTML = '';
   sources.forEach(src => {
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = 'chip' + (src.default ? ' on' : '');
-    chip.setAttribute('aria-pressed', String(src.default));
+    chip.className = 'chip';
+    setChip(chip, saved === null || saved.has(src.id));
     chip.dataset.id = src.id;
+    chip.dataset.filter = [src.label, src.short, src.id].join(' ').toLowerCase();
     chip.innerHTML = '<span class="dot"></span>';
     chip.append(src.label);
     chip.onclick = () => {
-      chip.setAttribute('aria-pressed', String(chip.classList.toggle('on')));
-      if (searchQuery) runSearch(searchQuery);
-      else if (!$('#playlistDetail').hidden) goHome();
-      else showDiscovery();
+      setChip(chip, !chip.classList.contains('on'));
+      sourceSelectionChanged();
     };
     wrap.appendChild(chip);
   });
+  filterSources();
+  updateSourceControls();
   if (searchQuery) runSearch(searchQuery);
   else showDiscovery();
 }
@@ -166,7 +221,9 @@ function addRow(t, index) {
       <button class="a-dl" title="下载">${ICON_DL}</button>
     </div>`;
   li.querySelector('.a-play').onclick = () => selectTrack(collection, index);
-  li.querySelector('.a-dl').onclick = (e) => { e.stopPropagation(); startDownload(t.token, e.currentTarget); };
+  const download = li.querySelector('.a-dl');
+  if (t.embed_url) download.remove();
+  else download.onclick = (e) => { e.stopPropagation(); startDownload(t.token, e.currentTarget); };
   library.addActions(li.querySelector('.r-act'), t);
   li.ondblclick = e => { if (!e.target.closest('button')) selectTrack(collection, index); };
   $('#results').appendChild(li);
@@ -195,15 +252,57 @@ function ensureAudioGraph() {
   drawViz();
 }
 
+function embedAddress(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error('平台播放器地址无效'); }
+  if (!url.username && !url.password &&
+      (url.origin === 'https://embed.music.apple.com' ||
+       (url.origin === 'https://streetvoice.com' && url.pathname === '/music/embed/' && /^[0-9]+$/.test(url.searchParams.get('id'))) ||
+       (url.origin === 'https://www.youtube-nocookie.com' && /^\/embed\/[A-Za-z0-9_-]{11}$/.test(url.pathname)))) return url;
+  throw new Error('平台播放器地址无效');
+}
+
+function clearEmbed() {
+  $('#embedPlayer').replaceChildren();
+  $('#embedActions').replaceChildren();
+  $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = true;
+  delete document.body.dataset.embed;
+  $('#playBtn').disabled = false;
+}
+
 function play(token) {
   const t = tracks.get(token);
   if (!t) return;
+  const url = t.embed_url ? embedAddress(t.embed_url) : null;
   currentToken = token;
-  ensureAudioGraph();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
-
-  audio.src = `/api/stream/${token}`;
-  audio.play().catch(err => { if (currentToken === token && err.name !== 'AbortError') toast('无法播放该曲目'); });
+  clearEmbed();
+  if (url) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    const frame = document.createElement('iframe');
+    frame.title = [t.song_name, t.source, '播放器'].filter(Boolean).join(' · ');
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.allow = 'encrypted-media; fullscreen';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation');
+    frame.src = url.href;
+    document.body.dataset.embed = url.hostname === 'www.youtube-nocookie.com' ? 'video' : 'audio';
+    $('#embedPlayer').append(frame);
+    library.addActions($('#embedActions'), t);
+    $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = false;
+    $('#playBtn').disabled = true;
+    $('#lyricsPanel').classList.remove('open');
+    $('#lyricsToggle').classList.remove('on');
+    lyricLines = [];
+    if (vizRAF !== null) { cancelAnimationFrame(vizRAF); vizRAF = null; }
+  } else {
+    ensureAudioGraph();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (vizRAF === null) drawViz();
+    audio.src = `/api/stream/${token}`;
+    audio.play().catch(err => { if (currentToken === token && err.name !== 'AbortError') toast('无法播放该曲目'); });
+    loadLyrics(token);
+  }
 
   // now-playing meta
   $('#player').dataset.empty = 'false';
@@ -221,7 +320,6 @@ function play(token) {
   const row = document.querySelector(`.row[data-token="${CSS.escape(token)}"]`);
   if (row) row.classList.add('playing');
 
-  loadLyrics(token);
 }
 
 async function selectTrack(collection, index) {
@@ -232,8 +330,10 @@ async function selectTrack(collection, index) {
   pendingPlayback = request;
   updateDetailPlayback();
   try {
-    ensureAudioGraph();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (!song.embed_url && (window.AudioContext || window.webkitAudioContext)) {
+      ensureAudioGraph();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
     let t = song;
     if (collection.resolve) {
       toast('正在获取播放地址…');
@@ -241,8 +341,8 @@ async function selectTrack(collection, index) {
     }
     if (pendingPlayback !== request) return false;
     tracks.set(t.token, t);
-    playback = request;
     play(t.token);
+    playback = request;
     return true;
   } catch (err) {
     if (pendingPlayback === request) toast(err.message || '无法播放该曲目');
@@ -269,7 +369,20 @@ $('#playBtn').onclick = () => {
 };
 $('#prevBtn').onclick = () => step(-1);
 $('#nextBtn').onclick = () => step(1);
-audio.addEventListener('ended', () => step(1, true));
+$('#closeEmbed').onclick = () => {
+  pendingPlayback?.controller.abort();
+  pendingPlayback = playback = currentToken = null;
+  clearEmbed();
+  $('#player').dataset.empty = 'true';
+  $('#npTitle').textContent = '未在播放';
+  $('#npArtist').textContent = '选择一首歌开始';
+  $('#npCover').innerHTML = '<div class="np-cover-fallback">♪</div>';
+  $('#durTime').textContent = '0:00';
+  document.querySelector('.row.playing')?.classList.remove('playing');
+  updateDetailPlayback();
+  $('#searchInput').focus();
+};
+audio.addEventListener('ended', () => { if (!document.body.dataset.embed) step(1, true); });
 audio.addEventListener('play', () => syncPlayIcon(true));
 audio.addEventListener('pause', () => syncPlayIcon(false));
 
@@ -496,7 +609,7 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, select, textarea, button, dialog') || document.querySelector('dialog[open]')) return;
+  if (e.target.closest('input, select, textarea, button, summary, dialog') || document.querySelector('dialog[open]')) return;
   if (e.code === 'Space') { e.preventDefault(); $('#playBtn').click(); }
   if (e.code === 'ArrowRight' && e.altKey) step(1);
   if (e.code === 'ArrowLeft' && e.altKey) step(-1);

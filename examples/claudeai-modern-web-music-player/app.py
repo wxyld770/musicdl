@@ -19,12 +19,15 @@ import uuid
 import json
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from contextlib import closing
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context
 
-from musicdl import musicdl
+from player_sources import EMBED_SOURCES, MAX_SEARCH_SOURCES, SUPPORTED_SOURCES, WEB_FORMATS, source_results
 from accounts import init_accounts
-from discovery import create_discovery
+from discovery import FETCHERS, create_discovery
 from library_store import init_library
 
 
@@ -36,63 +39,29 @@ STATIC_DIR = os.path.join(HERE, 'static')
 DOWNLOAD_DIR = os.path.join(HERE, 'downloads')
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-# All sources we expose. Only Migu is enabled by default (per requirement);
-# the others are one toggle away in the UI.
-SUPPORTED_SOURCES = {
-    'MiguMusicClient':    {'label': '咪咕音乐', 'short': 'Migu',    'default': True},
-    'NeteaseMusicClient': {'label': '网易云音乐', 'short': 'Netease', 'default': False},
-    'KuwoMusicClient':    {'label': '酷我音乐', 'short': 'Kuwo',    'default': False},
-    'QQMusicClient':      {'label': 'QQ音乐',   'short': 'QQ',      'default': False},
-}
-SOURCE_ORDER = ['MiguMusicClient', 'NeteaseMusicClient', 'KuwoMusicClient', 'QQMusicClient']
-
-SEARCH_SIZE_PER_SOURCE = 8       # how many tracks to try to resolve per source
-PER_SOURCE_TIMEOUT = 35          # seconds before a hanging source is abandoned
+SOURCE_ORDER = list(SUPPORTED_SOURCES)
 RESULT_EXT_TO_MIME = {
     'mp3': 'audio/mpeg', 'flac': 'audio/flac', 'wav': 'audio/wav',
-    'm4a': 'audio/mp4', 'aac': 'audio/aac', 'ape': 'audio/x-ape', 'ogg': 'audio/ogg',
+    'm4a': 'audio/mp4', 'mp4': 'audio/mp4', 'aac': 'audio/aac', 'ape': 'audio/x-ape',
+    'ogg': 'audio/ogg', 'opus': 'audio/ogg', 'webm': 'audio/webm',
 }
-
-
-# ---------------------------------------------------------------------------
-# musicdl client manager (one MusicClient, lazily built, holds all sources)
-# ---------------------------------------------------------------------------
-class ClientManager:
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._mc = None
-
-    def _build(self):
-        cfg = {s: {'search_size_per_source': SEARCH_SIZE_PER_SOURCE, 'disable_print': True}
-               for s in SUPPORTED_SOURCES}
-        return musicdl.MusicClient(music_sources=list(SUPPORTED_SOURCES.keys()),
-                                   init_music_clients_cfg=cfg)
-
-    def client(self, source):
-        with self._lock:
-            if self._mc is None:
-                self._mc = self._build()
-        return self._mc.music_clients[source]
-
-
-MANAGER = ClientManager()
+# Gunicorn serves eight threads. Keep threads available for play, cover and library requests.
+SEARCH_CONNECTIONS = threading.BoundedSemaphore(3)
 
 
 # ---------------------------------------------------------------------------
 # in-memory registry: token -> resolved track (so play/download need no re-search)
 # ---------------------------------------------------------------------------
 class TrackRegistry:
-    def __init__(self):
+    def __init__(self, limit=2048):
         self._lock = threading.Lock()
-        self._tracks = {}
+        self._tracks = OrderedDict()
+        self._limit = limit
 
     def add(self, song_info, source):
         token = uuid.uuid4().hex[:16]
-        client = MANAGER.client(source)
-        headers = dict(getattr(client, 'default_download_headers', {}) or {})
-        headers.update(dict(getattr(song_info, 'default_download_headers', {}) or {}))
-        cookies = dict(getattr(client, 'default_download_cookies', {}) or {})
-        cookies.update(dict(getattr(song_info, 'default_download_cookies', {}) or {}))
+        headers = dict(song_info.default_download_headers or {})
+        cookies = dict(song_info.default_download_cookies or {})
         with self._lock:
             self._tracks[token] = {
                 'song_info': song_info,
@@ -100,23 +69,19 @@ class TrackRegistry:
                 'headers': headers,
                 'cookies': cookies,
             }
+            if len(self._tracks) > self._limit:
+                self._tracks.popitem(last=False)
         return token
 
     def get(self, token):
         with self._lock:
-            return self._tracks.get(token)
+            entry = self._tracks.get(token)
+            if entry is not None:
+                self._tracks.move_to_end(token)
+            return entry
 
 
 REGISTRY = TrackRegistry()
-
-
-class _NullProgress:
-    '''A no-op stand-in for rich.Progress so we can call musicdl's `_search`
-    without rendering anything to a terminal.'''
-    def add_task(self, *a, **k): return 0
-    def update(self, *a, **k): pass
-    def advance(self, *a, **k): pass
-    def __getattr__(self, _): return lambda *a, **k: None
 
 
 def _track_payload(song_info, token, source=None):
@@ -125,7 +90,7 @@ def _track_payload(song_info, token, source=None):
         return '' if v is None else str(v)
     ext = s(song_info.ext).lower().lstrip('.')
     source = source or s(song_info.source)
-    return {
+    payload = {
         'token': token,
         'source_id': source,
         'identifier': s(song_info.identifier),
@@ -141,6 +106,9 @@ def _track_payload(song_info, token, source=None):
         'has_lyric': bool(getattr(song_info, 'lyric', None)),
         'lossless': ext in {'flac', 'wav', 'ape', 'alac'},
     }
+    if source in EMBED_SOURCES and ext == 'embed':
+        payload['embed_url'] = song_info.raw_data['embed_url']
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +118,7 @@ def search_stream(keyword, sources):
     '''Generator yielding SSE messages. Every source runs concurrently; each
     resolved track is pushed the moment musicdl appends it to its result list.'''
     out = queue.Queue()
+    cancelled = threading.Event()
     active_lock = threading.Lock()
     active = {'n': 0}
 
@@ -162,7 +131,7 @@ def search_stream(keyword, sources):
             count = 0
             timed_out = False
             try:
-                for song in _source_results(source, keyword):
+                for song in source_results(source, keyword, cancelled=cancelled):
                     ident = (source, song.identifier or (song.song_name, song.singers, song.album))
                     if ident in seen:
                         continue
@@ -187,76 +156,56 @@ def search_stream(keyword, sources):
         return
 
     active['n'] = len(valid)
-    for source in valid:
-        emit('source_start', {'source': source,
-                              'label': SUPPORTED_SOURCES[source]['label']})
-        threading.Thread(target=run_source, args=(source,), daemon=True).start()
-
+    executor = ThreadPoolExecutor(max_workers=min(len(valid), MAX_SEARCH_SOURCES))
     total = 0
-    while True:
-        msg = out.get()
-        if msg is None:
-            break
-        if msg.startswith('event: result'):
-            total += 1
-        yield msg
-    yield f'event: done\ndata: {{"count": {total}}}\n\n'
-
-
-def _safe_search(client, keyword, url, bucket):
     try:
-        client._search(keyword=keyword, search_url=url, request_overrides={},
-                       song_infos=bucket, progress=_NullProgress())
-    except Exception:
-        app.logger.exception('Music source search failed')
-
-
-def _source_results(source, keyword):
-    '''Yield resolved songs as musicdl appends them to each search page.'''
-    client = MANAGER.client(source)
-    urls = client._constructsearchurls(keyword=keyword, rule={}, request_overrides={})
-    buckets = [[] for _ in urls]
-    threads = [threading.Thread(target=_safe_search, args=(client, keyword, url, bucket),
-                                daemon=True) for url, bucket in zip(urls, buckets)]
-    for thread in threads:
-        thread.start()
-    cursors = [0] * len(buckets)
-    deadline = time.monotonic() + PER_SOURCE_TIMEOUT
-    while True:
-        running = any(thread.is_alive() for thread in threads)
-        for i, bucket in enumerate(buckets):
-            while cursors[i] < len(bucket):
-                song = bucket[cursors[i]]
-                cursors[i] += 1
-                yield song
-        if not running:
-            return
-        if time.monotonic() >= deadline:
-            raise TimeoutError
-        time.sleep(0.12)
+        for source in valid:
+            emit('source_start', {'source': source, 'label': SUPPORTED_SOURCES[source]['label']})
+            executor.submit(run_source, source)
+        while True:
+            try:
+                msg = out.get(timeout=2)
+            except queue.Empty:
+                yield ': waiting\n\n'
+                continue
+            if msg is None:
+                break
+            if msg.startswith('event: result'):
+                total += 1
+            yield msg
+    finally:
+        cancelled.set()
+        executor.shutdown(wait=False, cancel_futures=True)
+    yield f'event: done\ndata: {{"count": {total}}}\n\n'
 
 
 def resolve_saved_track(item):
     '''Refresh expiring playback URLs without substituting another recording.'''
     keyword = f"{item['song_name']} {item['singers']}".strip()
     try:
-        for song in _source_results(item['source_id'], keyword):
-            if item['identifier']:
-                if str(song.identifier) == item['identifier']:
+        with closing(source_results(item['source_id'], keyword, identifier=item['identifier'], foreground=True)) as songs:
+            for song in songs:
+                if item['identifier']:
+                    if str(song.identifier) == item['identifier']:
+                        if item['source_id'] in EMBED_SOURCES:
+                            for field in ('song_name', 'singers', 'album', 'duration', 'cover_url'):
+                                if item.get(field):
+                                    setattr(song, field, item[field])
+                        return song
+                elif all((getattr(song, field) or '') == item[field]
+                         for field in ('song_name', 'singers', 'album')):
                     return song
-            elif all((getattr(song, field) or '') == item[field]
-                     for field in ('song_name', 'singers', 'album')):
-                return song
-    except TimeoutError:
+    except (TimeoutError, RuntimeError):
         pass
     return None
 
 
 def resolve_playlist_track(source, track):
     song = resolve_saved_track({**track, 'source_id': source, 'identifier': track['id']})
-    if song is None or str(song.ext).lower().lstrip('.') not in {
-        'mp3', 'mp4', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'
-    }:
+    if song is None:
+        return None
+    ext = str(song.ext).lower().lstrip('.')
+    if ext not in WEB_FORMATS and not (ext == 'embed' and source in EMBED_SOURCES):
         return None
     return _track_payload(song, REGISTRY.add(song, source), source)
 
@@ -358,7 +307,8 @@ def static_files(fname):
 def api_sources():
     return jsonify([
         {'id': sid, 'label': SUPPORTED_SOURCES[sid]['label'],
-         'short': SUPPORTED_SOURCES[sid]['short'], 'default': SUPPORTED_SOURCES[sid]['default']}
+         'short': SUPPORTED_SOURCES[sid]['short'], 'default': SUPPORTED_SOURCES[sid]['default'],
+         'discovery': sid in FETCHERS}
         for sid in SOURCE_ORDER
     ])
 
@@ -368,10 +318,14 @@ def api_search():
     keyword = (request.args.get('q') or '').strip()
     raw_sources = (request.args.get('sources') or '').strip()
     sources = [s for s in raw_sources.split(',') if s in SUPPORTED_SOURCES]
-    if not sources:
+    if raw_sources and not sources:
+        return jsonify(error='请选择有效的音乐源'), 400
+    if not raw_sources:
         sources = [s for s in SOURCE_ORDER if SUPPORTED_SOURCES[s]['default']]
     if not keyword:
         return jsonify({'error': '请输入搜索关键词'}), 400
+    if not SEARCH_CONNECTIONS.acquire(blocking=False):
+        return jsonify(error='搜索繁忙，请稍后重试'), 429
 
     @stream_with_context
     def generate():
@@ -379,8 +333,10 @@ def api_search():
         for msg in search_stream(keyword, sources):
             yield msg
 
-    return Response(generate(), mimetype='text/event-stream',
-                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+    response = Response(generate(), mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+    response.call_on_close(SEARCH_CONNECTIONS.release)
+    return response
 
 
 @app.route('/api/stream/<token>')
@@ -389,6 +345,8 @@ def api_stream(token):
     entry = REGISTRY.get(token)
     if not entry:
         return 'expired', 404
+    if entry['source'] in EMBED_SOURCES:
+        return jsonify(error='请使用平台内嵌播放器'), 409
     song = entry['song_info']
     url = getattr(song, 'download_url', None)
     if not isinstance(url, str) or not url.startswith('http'):
@@ -461,6 +419,8 @@ def api_download():
     entry = REGISTRY.get(token)
     if not entry:
         return jsonify({'error': '曲目已过期，请重新搜索'}), 404
+    if entry['source'] in EMBED_SOURCES:
+        return jsonify(error='请使用平台内嵌播放器'), 409
     download_id = uuid.uuid4().hex[:16]
     _set_dl(download_id, status='starting', downloaded=0, total=0,
             name=str(entry['song_info'].song_name))

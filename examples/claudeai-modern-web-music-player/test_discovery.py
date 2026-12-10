@@ -72,4 +72,6 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url + '/43/tracks/2/resolve').status_code, 403)
         self.resolve.assert_not_called()
         self.resolve.return_value = None
-        self.assertEqual(self.client.post(self.url + '/43/tracks/1/resolve').status_code, 502)
+        failed = self.client.post(self.url + '/43/tracks/1/resolve')
+        self.assertEqual(failed.status_code, 502)
+        self.assertIn('未获取到咪咕的可用播放地址', failed.json['error'])

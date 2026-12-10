@@ -7,7 +7,6 @@ WeChat Official Account (微信公众号):
     Charles的皮卡丘
 '''
 import os
-import re
 import copy
 import json
 import requests
@@ -74,18 +73,31 @@ class MiguMusicClient(BaseMusicClient):
         if lossless_quality_is_sufficient and song_info_flac.with_valid_download_url and (song_info_flac.ext in lossless_quality_definitions): song_info = song_info_flac
         else:
             headers =  {"Content-Type": "application/json;charset=UTF-8", "birth": "h5page", "signature": "1"}
+            requested = set()
             for music_quality in sorted((search_result.get('rateFormats', []) or []) + (search_result.get('newRateFormats', []) or []) + (search_result.get('audioFormats', []) or []), key=lambda x: int(safe_obtain_filesize_func(x)), reverse=True):
                 if (not isinstance(music_quality, dict)) or (not (format_type := music_quality.get('formatType'))) or (not (resource_type := music_quality.get('resourceType'))) or (format_type in {'Z3D'}): continue # Z3D is encrypted audio format
+                quality = (resource_type, format_type)
+                if quality in requested:
+                    continue
+                requested.add(quality)
                 params = [("contentId", content_id), ("copyrightId", copyright_id), ("resourceType", resource_type), ("netType", "01"), ("toneFlag", format_type), ("scene", ""), ("lowerQualityContentId", content_id)]
-                with suppress(Exception): (resp := self.get(f"https://c.musicapp.migu.cn/strategy/listen-url/h5/v2.4", params=params, headers=headers, **request_overrides)).raise_for_status()
-                if not locals().get('resp') or not hasattr(locals().get('resp'), 'text'): continue
-                download_url = safeextractfromdict((download_result := self._decryptresp(resp=resp)), ['data', 'url'], '') or f"https://app.pd.nf.migu.cn/MIGUM3.0/v1.0/content/sub/listenSong.do?channel=mx&copyrightId={copyright_id}&contentId={content_id}&toneFlag={format_type}&resourceType={resource_type}&userId=15548614588710179085069&netType=00"
-                if not (download_url := re.sub(r'(?<=/)MP3_128_16_Stero(?=/)', 'MP3_320_16_Stero', download_url)) or not str(download_url).startswith('http'): continue
+                resp = self.get("https://c.musicapp.migu.cn/strategy/listen-url/h5/v2.4", params=params, headers=headers, **request_overrides)
+                if resp is None or not 200 <= resp.status_code < 300:
+                    continue
+                try:
+                    download_result = self._decryptresp(resp)
+                except (ValueError, IndexError):
+                    continue
+                download_url = safeextractfromdict(download_result, ['data', 'url'])
+                if not isinstance(download_url, str) or not download_url.startswith(('https://', 'http://')):
+                    continue
                 duration_in_secs = int(float(safeextractfromdict(download_result, ['data', 'song', 'duration'], 0) or 0))
-                download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True); del resp
+                download_url_status = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
+                if not download_url_status.get('ok'):
+                    continue
                 song_info = SongInfo(
                     raw_data={'search': search_result, 'download': download_result, 'lyric': {}}, source=self.source, song_name=legalizestring(search_result.get('name') or search_result.get('songName')), singers=legalizestring(', '.join([singer.get('name') for singer in (search_result.get('singers') or search_result.get('singerList') or []) if isinstance(singer, dict) and singer.get('name')])), album=legalizestring(search_result.get('album') or (', '.join([album.get('name') for album in (search_result.get('albums') or []) if isinstance(album, dict) and album.get('name')]))),
-                    ext=download_url_status['ext'], file_size_bytes=download_url_status['file_size_bytes'], file_size=download_url_status['file_size'], identifier=content_id, duration_s=duration_in_secs, duration=SongInfoUtils.seconds2hms(duration_in_secs), lyric=None, cover_url=safeextractfromdict(search_result, ['imgItems', -1, 'img'], None) or next((search_result.get(k) for k in ("img3", "img2", "img1") if search_result.get(k)), None), download_url=download_url_status['download_url'], download_url_status=download_url_status, 
+                    ext=download_url_status['ext'], file_size_bytes=download_url_status['file_size_bytes'], file_size=download_url_status['file_size'], identifier=content_id, duration_s=duration_in_secs, duration=SongInfoUtils.seconds2hms(duration_in_secs), lyric=None, cover_url=safeextractfromdict(search_result, ['imgItems', -1, 'img'], None) or next((search_result.get(k) for k in ("img3", "img2", "img1") if search_result.get(k)), None), download_url=download_url, download_url_status=download_url_status,
                 )
                 if song_info.cover_url and not song_info.cover_url.startswith('http'): song_info.cover_url = urljoin('https://d.musicapp.migu.cn', song_info.cover_url)
                 if song_info.with_valid_download_url and song_info.ext in AudioLinkTester.VALID_AUDIO_EXTS: break
@@ -96,6 +108,23 @@ class MiguMusicClient(BaseMusicClient):
         with suppress(Exception): (resp := requests.get(lyric_url, headers=lyric_headers, allow_redirects=True, **request_overrides)).raise_for_status(); resp.encoding = 'utf-8'; song_info.lyric = cleanlrc(resp.text)
         # return
         return song_info
+    @usesearchheaderscookies
+    def resolve_track(self, keyword: str, identifier: str, request_overrides: dict = None):
+        """Resolve only the recording selected from a playlist or saved library."""
+        if not identifier:
+            return None
+        options = {'timeout': (4, 7), **(request_overrides or {})}
+        for url in self._constructsearchurls(keyword, request_overrides=options):
+            response = self.get(url, **options)
+            if response is None or not 200 <= response.status_code < 300:
+                continue
+            entries = safeextractfromdict(resp2json(response), ['songResultData', 'result']) or []
+            for entry in entries:
+                if isinstance(entry, dict) and str(entry.get('contentId', '')) == str(identifier):
+                    song = self._parsewithofficialapiv1(entry, request_overrides=options)
+                    return song if song.with_valid_download_url else None
+        return None
+
     '''_search'''
     @usesearchheaderscookies
     def _search(self, keyword: str = '', search_url: str = '', request_overrides: dict = None, song_infos: list = [], progress: Progress = None):

@@ -35,8 +35,9 @@ class XimalayaMusicClient(BaseMusicClient):
         23, 133, 92, 54, 102, 210, 65, 67, 27, 196, 201, 106, 143, 52, 74, 100, 217, 179, 48, 233, 126, 117, 184, 226, 85, 171, 167, 86, 2, 147, 17, 135, 228, 252, 105, 30, 192, 129, 178, 120, 36, 145, 51, 163, 77, 205, 73, 4, 188,
         125, 232, 33, 243, 109, 224, 104, 208, 221, 59, 9,
     ]
-    def __init__(self, allowed_search_types: list = None, **kwargs: Unpack[BaseMusicClientKwargs]):
+    def __init__(self, allowed_search_types: list = None, public_search_audio_only: bool = False, **kwargs: Unpack[BaseMusicClientKwargs]):
         self.allowed_search_types = list(set(allowed_search_types or XimalayaMusicClient.ALLOWED_SEARCH_TYPES))
+        self.public_search_audio_only = public_search_audio_only
         super(XimalayaMusicClient, self).__init__(**kwargs)
         self.default_search_headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36', 'Accept': 'application/json, text/plain, */*'}
         self.default_download_headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'}
@@ -124,8 +125,13 @@ class XimalayaMusicClient(BaseMusicClient):
         request_overrides, song_id, song_info = request_overrides or {}, search_result.get('id') or search_result.get('trackId'), SongInfo(source=self.source)
         headers = {'Referer': f'https://m.ximalaya.com/sound/{song_id}', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'}
         # parse
-        (resp := self.get(f'https://m.ximalaya.com/tracks/{song_id}.json', headers=headers, **request_overrides)).raise_for_status()
-        if (download_result := resp2json(resp=resp)).get('ret') not in (None, 0, 200): return song_info
+        if self.public_search_audio_only:
+            if search_result.get('is_paid') or search_result.get('isNoCopyright'):
+                return song_info
+            download_result = search_result
+        else:
+            (resp := self.get(f'https://m.ximalaya.com/tracks/{song_id}.json', headers=headers, **request_overrides)).raise_for_status()
+            if (download_result := resp2json(resp=resp)).get('ret') not in (None, 0, 200): return song_info
         if not (download_url := download_result.get('play_path_64') or download_result.get('play_path_32') or download_result.get('play_path')) or not str(download_url).startswith('http'): return song_info
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
         song_info = SongInfo(
@@ -139,6 +145,8 @@ class XimalayaMusicClient(BaseMusicClient):
         # init
         search_result_per_track_idx, request_overrides = -1, dict(request_overrides or {})
         candidate_track_parsers = [self._parsewithofficialapiv1, self._parsewithtelecomapi, self._parsewithofficialapiv2] if (self.default_cookies or request_overrides.get('cookies')) else [self._parsewithtelecomapi, self._parsewithofficialapiv2]
+        if self.public_search_audio_only:
+            candidate_track_parsers = [self._parsewithofficialapiv2]
         task_id = progress.add_task(f"{self.source}.p{main_page_no}._parsebytrack >>> Start to process the 0th search result", total=None, completed=0)
         # parse tracks one by one
         for search_result_per_track_idx, search_result_per_track in enumerate(search_results.get('docs', [])):

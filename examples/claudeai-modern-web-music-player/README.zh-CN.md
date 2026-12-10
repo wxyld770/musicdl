@@ -7,7 +7,7 @@
 # 声轨 · Soundtrack
 
 一个基于 [musicdl](https://github.com/CharlesPikachu/musicdl) 的现代化音乐 **搜索 / 下载 / 播放器**（Web 界面）。
-支持网易云、酷我、QQ、咪咕四个音乐源，**默认只开启咪咕**，其余在界面顶部一键启用。
+首次打开时默认选中所有已接入的音乐源，包括网易云、QQ、酷狗、千千、喜马拉雅、荔枝 FM、懒人听书、Apple Music 和街声等。在顶部「音乐源」中可以按中英文名称筛选、全选或清空。浏览器会记住手动选择。
 
 ## 为什么不会卡死
 
@@ -16,15 +16,17 @@ musicdl 的搜索很慢，因为它会为**每一条结果**实时解析真正�
 
 - **逐条流式返回**：后端直接驱动 musicdl 的 `_search`，监听它内部边解析边追加的结果列表，
   每解析出一首就通过 SSE（Server-Sent Events）立刻推给前端 —— 结果是逐条浮现，而不是整页等待。
-- **多源并发**：每个音乐源各自独立线程，快的源（咪咕）先出，慢的源后到，互不阻塞。
-- **看门狗超时**：任何源若卡住超过 `PER_SOURCE_TIMEOUT` 秒就被丢弃并标记，绝不拖垮整个界面。
-- **即点即放**：搜索时已解析出直链，播放走后端代理（支持 Range 拖动进度），无需先下载整首。
+- 搜索按并发上限分批运行。单个源超时或取消时，后端回收对应的子进程，已返回的结果可以继续使用。
+- 直链曲目通过支持 Range 的后端代理播放。Apple Music、街声和 YouTube 使用站内嵌入的平台播放器，播放范围取决于平台、地区和用户在该平台的登录状态。可通过底部按钮手动切歌。
 - **下载实时进度**：分块下载，实时显示已下载 MB 与速度。
 
 ## 运行
 
 ```bash
-pip install -r requirements.txt
+# 从本仓库根目录运行
+python -m pip install setuptools wheel
+PYTHONPATH=. python -m pip install --no-build-isolation . -r examples/claudeai-modern-web-music-player/requirements.txt
+cd examples/claudeai-modern-web-music-player
 python app.py
 # 浏览器打开 http://127.0.0.1:5000
 ```
@@ -43,10 +45,9 @@ python app.py
 
 ## 使用
 
-- 首页按启用的音乐源展示歌单。点封面查看曲目，点歌名可用底部播放器播放，上一首和下一首按歌单顺序切换。
+- 首页展示所选平台已接入的公开歌单或榜单。点封面查看曲目，点歌名可在站内播放。仅支持关键词搜索的平台也列在音乐源选择器中。
 - 顶部输入关键词搜索，结果逐条流式出现。
-- 顶部芯片切换音乐源（默认仅咪咕）。
-- 每行：▷ 播放，⭳ 下载。双击行也可播放。
+- 双击曲目可播放。提供直链的结果另有下载按钮；内嵌曲目的播放控件由平台提供。
 - 底部播放条：上一首 / 播放暂停 / 下一首、进度拖动、音量、实时频谱。
 - 「词」按钮打开同步歌词面板；右下角按钮打开下载列表。
 - 快捷键：空格播放/暂停，`Alt+←/→` 上一首/下一首。
@@ -62,14 +63,14 @@ static/app.js      前端逻辑：流式渲染 / Web Audio 频谱 / 同步歌词
 
 ## 调整
 
-`app.py` 顶部常量：
+`player_sources.py` 管理搜索源、并发和超时：
 
-- `SUPPORTED_SOURCES` —— 增删音乐源、改默认开关。
+- `SOURCE_NAMES` 定义已接入 Web 播放器的源。`discovery.py` 注册有首页歌单或榜单的源。
 - `SEARCH_SIZE_PER_SOURCE` —— 每个源尝试解析的歌曲数（越大越慢）。
 - `PER_SOURCE_TIMEOUT` —— 单源超时秒数。
 
-如需会员音质，可在 `ClientManager._build()` 里给对应源加 `default_search_cookies`，用法同 musicdl 官方文档。
+平台没有返回可播放地址时，可在其他选中的源搜索同一首歌。新平台需接入浏览器支持的音频格式或平台官方嵌入播放器。
 
 ## 致谢
 
-基于 [CharlesPikachu/musicdl](https://github.com/CharlesPikachu/musicdl) 构建。所有搜索与音频解析逻辑均来自 musicdl；本项目在其之上提供了流式 Web 界面、播放器与下载体验。
+基于 [CharlesPikachu/musicdl](https://github.com/CharlesPikachu/musicdl) 构建。

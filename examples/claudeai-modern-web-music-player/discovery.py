@@ -7,21 +7,27 @@ from time import monotonic
 from flask import Blueprint, abort, current_app, jsonify
 from werkzeug.exceptions import HTTPException
 
+from discovery_apple import fetch_apple, fetch_apple_tracks
 from discovery_migu_kuwo import fetch_kuwo, fetch_kuwo_tracks, fetch_migu, fetch_migu_tracks
 from discovery_netease_qq import fetch_netease, fetch_netease_tracks, fetch_qq, fetch_qq_tracks
+from discovery_streetvoice import PLAYLIST_KEY, fetch_streetvoice, fetch_streetvoice_tracks
 
 
 FETCHERS = {
+    'AppleMusicClient': fetch_apple,
     'MiguMusicClient': fetch_migu,
     'NeteaseMusicClient': fetch_netease,
     'KuwoMusicClient': fetch_kuwo,
     'QQMusicClient': fetch_qq,
+    'StreetVoiceMusicClient': fetch_streetvoice,
 }
 TRACK_FETCHERS = {
+    'AppleMusicClient': fetch_apple_tracks,
     'MiguMusicClient': fetch_migu_tracks,
     'NeteaseMusicClient': fetch_netease_tracks,
     'KuwoMusicClient': fetch_kuwo_tracks,
     'QQMusicClient': fetch_qq_tracks,
+    'StreetVoiceMusicClient': fetch_streetvoice_tracks,
 }
 FRESH_SECONDS = 15 * 60
 STALE_SECONDS = 24 * 60 * 60
@@ -77,9 +83,9 @@ def _playlist_cache(source, playlist_id):
 
 
 def _playlist_tracks(source, playlist_id):
-    if source not in TRACK_FETCHERS or not (
-        1 <= len(playlist_id) <= 24 and playlist_id.isascii() and playlist_id.isdigit()
-    ):
+    valid_id = (PLAYLIST_KEY.fullmatch(playlist_id) if source == 'StreetVoiceMusicClient' else
+                1 <= len(playlist_id) <= 24 and playlist_id.isascii() and playlist_id.isdigit())
+    if source not in TRACK_FETCHERS or not valid_id:
         abort(404, '找不到这张歌单')
     items, _ = _playlist_cache(source, playlist_id).read(
         lambda: TRACK_FETCHERS[source](playlist_id), f'{source}/{playlist_id}', '暂时无法获取这张歌单，请重试'
@@ -109,6 +115,8 @@ def create_discovery(resolve_playback):
             abort(403, '平台限制这首歌在网页上播放')
         payload = resolve_playback(source, track)
         if payload is None:
+            if source == 'MiguMusicClient':
+                abort(502, '未获取到咪咕的可用播放地址，可切换音源搜索这首歌')
             abort(502, '该音源暂时无法播放这首歌')
         return jsonify(track=payload)
 
