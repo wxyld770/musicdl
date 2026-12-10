@@ -1,0 +1,40 @@
+examples/claudeai-modern-web-music-player/deploy/soundtrack.service
+  s_b7b3f8c831bd58::t_6a510776305539 9
+  s_b7b3f8c831bd58::t_8f181eca3ead50 1-8,10-17
+examples/claudeai-modern-web-music-player/README.zh-CN.md
+  s_b7b3f8c831bd58::t_00748ec29c07d7 34-35
+examples/claudeai-modern-web-music-player/deploy/nginx.conf
+  s_b7b3f8c831bd58::t_8e45f060a98ff8 1-26
+examples/claudeai-modern-web-music-player/deploy/README.md
+  s_b7b3f8c831bd58::t_4e4ed7ce4d89a9 38
+  s_b7b3f8c831bd58::t_00748ec29c07d7 1-37,39-40
+examples/claudeai-modern-web-music-player/deploy/test_update.py
+  s_b7b3f8c831bd58::t_c05d4d53fd448f 1-70,73-76,81-126,129,140-173
+  s_b7b3f8c831bd58::t_6a510776305539 71-72,77-80,127-128,130-139
+examples/claudeai-modern-web-music-player/deploy/Dockerfile
+  s_b7b3f8c831bd58::t_337715067f222c 1-12,16-19,21-26
+  s_b7b3f8c831bd58::t_3a290f230c8d10 13-15,20
+.github/workflows/soundtrack.yml
+  s_b7b3f8c831bd58::t_3a290f230c8d10 43-50
+  s_b7b3f8c831bd58::t_0d3373795f7d60 13-16
+  s_b7b3f8c831bd58::t_a3d290d61803b4 1-12,17-42,51-147
+examples/claudeai-modern-web-music-player/deploy/update.sh
+  s_b7b3f8c831bd58::t_6a510776305539 143-166,169,180
+  s_b7b3f8c831bd58::t_8f181eca3ead50 1-142,167-168,170-179,181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "47d4c34e8b794289aeabba2572fc758701944cd8",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
