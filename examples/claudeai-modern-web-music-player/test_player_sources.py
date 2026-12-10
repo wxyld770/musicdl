@@ -1,11 +1,12 @@
 """Regression tests for bounded searches and replaying a saved embedded track."""
 
+import hashlib
 import multiprocessing
 import os
 import time
 import unittest
 from contextlib import ExitStack, closing
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import player_sources
 from app import REGISTRY, app, resolve_saved_track
@@ -27,6 +28,46 @@ class PlayerSourceTests(unittest.TestCase):
         self.assertTrue(player_sources.is_web_playable(playable))
         self.assertFalse(player_sources.is_web_playable(failed))
         self.assertFalse(player_sources.is_web_playable(unknown))
+        playable.download_url_status.update(ctype='text/html; charset=UTF-8')
+        self.assertFalse(player_sources.is_web_playable(playable))
+
+    def test_kuwo_messages_are_filtered_in_search_and_catalog_playback(self):
+        source = 'KuwoMusicClient'
+        notice = b'provider message'.ljust(1024, b' ')
+        song = SongInfo(source=source, ext='mp3', file_size_bytes=16009,
+                        download_url='https://audio.example/test.mp3', download_url_status={'ok': True})
+        client = Mock(default_download_headers={'Referer': 'https://www.kuwo.cn/'}, default_download_cookies={})
+        client._constructsearchurls.return_value = ['https://search.example/']
+        client._search.side_effect = lambda **kwargs: kwargs['song_infos'].append(song)
+        with patch.object(player_sources, '_build_client', return_value=client), \
+             patch.object(player_sources, '_resolve_catalog_id', return_value=song), \
+             patch.object(player_sources, '_KUWO_NOTICE_HASHES', {hashlib.sha256(notice).hexdigest()}), \
+             patch.object(player_sources.requests, 'get') as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.status_code = 206
+            # The server can break a response into chunks smaller than 1 KiB.
+            response.iter_content.side_effect = lambda **kwargs: iter([notice[:12], notice[12:]])
+            for identifier in (None, '123'):
+                connection = Mock()
+                player_sources._search_source(connection, source, 'Song', identifier)
+                connection.send.assert_called_once_with(('done', None))
+            self.assertEqual(fetch.call_count, 2)
+            for args in fetch.call_args_list:
+                self.assertEqual(args.kwargs['headers'], {'Referer': 'https://www.kuwo.cn/', 'Range': 'bytes=0-1023'})
+            response.iter_content.side_effect = lambda **kwargs: iter([b'x' * 1024])
+            self.assertTrue(player_sources.is_web_playable(song))
+            song.file_size_bytes = 4000000
+            self.assertTrue(player_sources.is_web_playable(song))
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_embed_search_skips_audio_validation(self):
+        song = SongInfo(identifier='123', song_name='Track', ext='embed')
+        connection = Mock()
+        with patch('player_embeds.search_embedded', return_value=[song]), \
+             patch.object(player_sources.requests, 'get') as fetch:
+            player_sources._search_source(connection, 'AppleMusicClient', 'Track', None)
+            fetch.assert_not_called()
+        self.assertEqual([c.args[0] for c in connection.send.call_args_list], [('track', song), ('done', None)])
 
     def test_search_order_starts_with_domestic_catalogs(self):
         self.assertEqual(

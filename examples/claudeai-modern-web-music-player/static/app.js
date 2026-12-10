@@ -296,7 +296,6 @@ function clearEmbed() {
   $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = true;
   delete document.body.dataset.embed;
   $('#playBtn').disabled = false;
-  syncPlayIcon(false);
 }
 
 function playAudio(attempt) {
@@ -453,19 +452,14 @@ $('#closeEmbed').onclick = () => {
   $('#searchInput').focus();
 };
 audio.addEventListener('ended', () => { if (!document.body.dataset.embed) step(1, true); });
-audio.addEventListener('play', () => syncPlayIcon(true));
-audio.addEventListener('pause', () => syncPlayIcon(false));
-
-function syncPlayIcon(playing) {
-  const playIcon = $('.ic-play');
-  const pauseIcon = $('.ic-pause');
-  playIcon.hidden = playing;
-  pauseIcon.hidden = !playing;
+const transportPath = $('#playBtn path');
+const playShape = transportPath.getAttribute('d');
+function syncPlayIcon() {
+  const playing = !audio.paused && !audio.ended && !audio.error;
+  transportPath.setAttribute('d', playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : playShape);
   $('#playBtn').setAttribute('aria-label', playing ? '暂停' : '播放');
 }
-
-// Keep the initial idle player in a single, deterministic state.
-syncPlayIcon(false);
+for (const event of ['play', 'pause', 'ended', 'emptied', 'error']) audio.addEventListener(event, syncPlayIcon);
 
 /* time + seek */
 audio.addEventListener('loadedmetadata', () => { $('#durTime').textContent = fmt(audio.duration); });

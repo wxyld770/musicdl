@@ -24,8 +24,8 @@ from contextlib import closing
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context, has_request_context
 
-from player_sources import (EMBED_SOURCES, MAX_SEARCH_SOURCES, SEARCH_SOURCE_ORDER,
-                            SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, source_results)
+from player_sources import (EMBED_SOURCES, MAX_SEARCH_SOURCES, NOTICE_PREFIX_BYTES, SEARCH_SOURCE_ORDER,
+                            SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, is_kuwo_notice, source_results)
 from player_embeds import apple_song_from_metadata, search_embedded
 from playback_registry import TrackRegistry
 from accounts import init_accounts
@@ -414,12 +414,30 @@ def api_stream(token):
         if h in up.headers:
             resp_headers[h] = up.headers[h]
 
+    chunks = up.iter_content(chunk_size=8 * 1024)
+    prefix = b''
+    starts_at_zero = up.status_code == 200 or up.headers.get('Content-Range', '').lower().startswith('bytes 0-')
+    if entry['source'] == 'KuwoMusicClient' and starts_at_zero and request.method != 'HEAD':
+        # The CDN can replace a previously validated track. Inspect the bytes we are already relaying.
+        try:
+            for chunk in chunks:
+                prefix += chunk
+                if len(prefix) >= NOTICE_PREFIX_BYTES:
+                    break
+        except requests.RequestException:
+            up.close()
+            REGISTRY.invalidate(token)
+            return jsonify(error='音频读取失败'), 502
+        if is_kuwo_notice(prefix):
+            up.close()
+            REGISTRY.invalidate(token)
+            return jsonify(error='该音源暂未提供这首歌的音频'), 410
+
     def generate():
         try:
-            # Forward the first audio frame without waiting for a full 64 KiB.
-            for chunk in up.iter_content(chunk_size=8 * 1024):
-                if chunk:
-                    yield chunk
+            if prefix:
+                yield prefix
+            yield from chunks
         finally:
             up.close()
 

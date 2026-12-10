@@ -31,7 +31,7 @@ jobs:
       - name: Check JavaScript and test the player cache and release helper
         run: |
           for script in "$PLAYER"/static/*.js; do node --check "$script"; done
-          node --test "$PLAYER/test_playback_cache.cjs"
+          node --test "$PLAYER/test_playback_cache.cjs" "$PLAYER/test_play_button.cjs"
           python3 "$PLAYER/deploy/test_update.py"
 
       - name: Build the player

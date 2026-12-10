@@ -197,7 +197,6 @@ body[data-embed] :is(.np-right,.seek,#playBtn,#lyricsToggle){display:none}
 .t-btn:hover{color:var(--text);transform:scale(1.08)}
 .t-btn.play{width:46px;height:46px;background:var(--grad);color:#1a1020;box-shadow:0 4px 18px rgba(255,107,157,.35)}
 .t-btn.play:hover{filter:brightness(1.08);transform:scale(1.05)}
-.ic-play[hidden],.ic-pause[hidden]{display:none !important}
 .seek{display:flex;align-items:center;gap:11px;width:100%}
 .time{font-family:var(--font-m);font-size:11px;color:var(--muted);min-width:36px}
 .time:last-child{text-align:right}

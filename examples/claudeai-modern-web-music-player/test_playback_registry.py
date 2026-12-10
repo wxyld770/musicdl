@@ -117,3 +117,28 @@ class PlaybackRegistryTests(unittest.TestCase):
                 self.assertEqual(playlist['token'], fresh['token'])
             body['identifier'] = 'https://untrusted.example/audio'
             self.assertEqual(client.post('/api/playback/resolve', json=body).status_code, 400)
+
+    def test_stream_checks_actual_kuwo_response_before_playback(self):
+        prefix = b'x' * player.NOTICE_PREFIX_BYTES
+        registry = TrackRegistry()
+        with patch.object(player, 'REGISTRY', registry), player.app.test_client() as client:
+            for notice in (True, False):
+                with self.subTest(notice=notice):
+                    token = registry.add(recording(), 'KuwoMusicClient')
+                    body = prefix + b'rest'
+                    upstream = Mock(status_code=206, headers={'Content-Range': f'bytes 0-{len(body)-1}/{len(body)}'})
+                    upstream.iter_content.return_value = iter([prefix[:100], prefix[100:], b'rest'])
+                    with patch.object(player.requests, 'get', return_value=upstream) as get, \
+                            patch.object(player, 'is_kuwo_notice', return_value=notice) as check:
+                        response = client.get('/api/stream/' + token, headers={'Range': 'bytes=0-'}, buffered=True)
+                    get.assert_called_once()
+                    check.assert_called_once_with(prefix)
+                    upstream.close.assert_called_once()
+                    if notice:
+                        self.assertEqual(response.status_code, 410)
+                        self.assertIsNone(registry.get(token))
+                        self.assertNotIn(prefix, response.data)
+                    else:
+                        self.assertEqual(response.status_code, 206)
+                        self.assertEqual(response.data, body)
+                        self.assertEqual(response.headers['Content-Range'], upstream.headers['Content-Range'])

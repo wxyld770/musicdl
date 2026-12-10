@@ -1,5 +1,6 @@
 """Keyword-search providers whose public audio can be served by the web player."""
 
+import hashlib
 import logging
 import multiprocessing
 import re
@@ -8,8 +9,10 @@ import time
 from contextlib import ExitStack
 from urllib.parse import urlsplit
 
+import requests
+
 from musicdl.modules.utils.data import SongInfo
-from musicdl.modules.utils.misc import usesearchheaderscookies
+from musicdl.modules.utils.misc import AudioLinkTester, usesearchheaderscookies
 
 
 # Order doubles as scheduling priority when the user selects every platform.
@@ -54,6 +57,14 @@ SEARCH_SOURCE_ORDER = [source for source in DOMESTIC_SEARCH_ORDER if source in S
 SEARCH_SOURCE_ORDER.extend(source for source in SOURCE_NAMES if source not in SEARCH_SOURCE_ORDER)
 EMBED_SOURCES = {'AppleMusicClient', 'YouTubeMusicClient', 'StreetVoiceMusicClient'}
 WEB_FORMATS = {'mp3', 'mp4', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'}
+# Kuwo serves these two shared audio messages in place of unrelated recordings.
+# Check the bytes as well as the size so genuine short tracks stay playable.
+KUWO_NOTICE_SIZES = frozenset({16009, 76979})
+NOTICE_PREFIX_BYTES = 1024
+_KUWO_NOTICE_HASHES = {
+    'de0edf89ca2fe361610c64e903f08f57bc5fc4234349769b6a09a2c843012d69',
+    '175e71a38c1321d77b59b5a9dd5c2e9985abf106823837726ee8be3a4ac96cd5',
+}
 SEARCH_SIZE_PER_SOURCE = 8
 MAX_CONCURRENT_SOURCES = 3
 MAX_SEARCH_SOURCES = MAX_CONCURRENT_SOURCES - 1
@@ -65,6 +76,10 @@ _prefetch_slot = threading.BoundedSemaphore(1)
 
 class PrefetchBusy(Exception):
     """Background work yields immediately when no search capacity is available."""
+
+
+def is_kuwo_notice(prefix):
+    return hashlib.sha256(prefix[:NOTICE_PREFIX_BYTES]).hexdigest() in _KUWO_NOTICE_HASHES
 
 
 def is_web_playable(track):
@@ -80,7 +95,21 @@ def is_web_playable(track):
     status = track.download_url_status
     if not isinstance(status, dict) or not status.get('ok') or not track.with_valid_download_url:
         return False
-    return True
+    content_type = str(status.get('ctype') or '').partition(';')[0].strip().lower()
+    if content_type in {'text/html', 'application/json', 'text/xml', 'application/xml'}:
+        return False
+    if track.source != 'KuwoMusicClient' or track.file_size_bytes not in KUWO_NOTICE_SIZES:
+        return True
+    headers = {**(track.default_download_headers or {}), 'Range': f'bytes=0-{NOTICE_PREFIX_BYTES - 1}'}
+    try:
+        with requests.get(track.download_url, headers=headers, cookies=track.default_download_cookies,
+                          stream=True, timeout=(2, 3)) as response:
+            if response.status_code not in (200, 206):
+                return False
+            prefix = AudioLinkTester.sampleresponsebytes(response, max_bytes=NOTICE_PREFIX_BYTES)
+    except requests.RequestException:
+        return False
+    return len(prefix) == NOTICE_PREFIX_BYTES and not is_kuwo_notice(prefix)
 
 
 _context = multiprocessing.get_context('forkserver' if 'forkserver' in multiprocessing.get_all_start_methods() else 'spawn')
@@ -168,13 +197,13 @@ def _search_source(connection, source, keyword, identifier, metadata=None):
                 for track in song.episodes or [song]:
                     if len(self) >= SEARCH_SIZE_PER_SOURCE:
                         return
-                    if not is_web_playable(track):
-                        continue
                     headers = dict(client.default_download_headers or {})
                     cookies = dict(client.default_download_cookies or {})
                     headers.update(track.default_download_headers or {})
                     cookies.update(track.default_download_cookies or {})
                     track.default_download_headers, track.default_download_cookies = headers, cookies
+                    if not is_web_playable(track):
+                        continue
                     track.raw_data, track.downloaded_contents = {}, None
                     connection.send(('track', track))
                     super().append(track)
