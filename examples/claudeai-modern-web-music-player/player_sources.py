@@ -67,6 +67,22 @@ class PrefetchBusy(Exception):
     """Background work yields immediately when no search capacity is available."""
 
 
+def is_web_playable(track):
+    """Accept only tracks with a usable public URL and no explicit failed probe."""
+    if not isinstance(track.download_url, str) or urlsplit(track.download_url).scheme not in {'http', 'https'}:
+        return False
+    if str(track.ext).lower().lstrip('.') not in WEB_FORMATS:
+        return False
+    if track.protocol == 'HLS' or str(track.file_size).upper() == 'HLS':
+        return False
+    if urlsplit(track.download_url).path.lower().endswith('.m3u8'):
+        return False
+    status = track.download_url_status
+    if not isinstance(status, dict) or not status.get('ok') or not track.with_valid_download_url:
+        return False
+    return True
+
+
 _context = multiprocessing.get_context('forkserver' if 'forkserver' in multiprocessing.get_all_start_methods() else 'spawn')
 if _context.get_start_method() == 'forkserver':
     # Load read-only dependencies in a clean interpreter, before starting any worker threads.
@@ -152,10 +168,7 @@ def _search_source(connection, source, keyword, identifier, metadata=None):
                 for track in song.episodes or [song]:
                     if len(self) >= SEARCH_SIZE_PER_SOURCE:
                         return
-                    if (not isinstance(track.download_url, str) or urlsplit(track.download_url).scheme not in {'http', 'https'}
-                            or str(track.ext).lower().lstrip('.') not in WEB_FORMATS
-                            or track.protocol == 'HLS' or str(track.file_size).upper() == 'HLS'
-                            or urlsplit(track.download_url).path.lower().endswith('.m3u8')):
+                    if not is_web_playable(track):
                         continue
                     headers = dict(client.default_download_headers or {})
                     cookies = dict(client.default_download_cookies or {})

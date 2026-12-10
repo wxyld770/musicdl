@@ -296,6 +296,7 @@ function clearEmbed() {
   $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = true;
   delete document.body.dataset.embed;
   $('#playBtn').disabled = false;
+  syncPlayIcon(false);
 }
 
 function playAudio(attempt) {

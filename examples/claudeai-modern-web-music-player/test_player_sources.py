@@ -18,6 +18,16 @@ def stalled_worker(connection, source, keyword, identifier):
 
 
 class PlayerSourceTests(unittest.TestCase):
+    def test_search_results_require_a_usable_audio_probe(self):
+        playable = SongInfo(ext='mp3', download_url='https://audio.example/track.mp3',
+                            download_url_status={'ok': True})
+        failed = SongInfo(ext='mp3', download_url='https://audio.example/track.mp3',
+                          download_url_status={'ok': False})
+        unknown = SongInfo(ext='mp3', download_url='https://audio.example/track.mp3')
+        self.assertTrue(player_sources.is_web_playable(playable))
+        self.assertFalse(player_sources.is_web_playable(failed))
+        self.assertFalse(player_sources.is_web_playable(unknown))
+
     def test_search_order_starts_with_domestic_catalogs(self):
         self.assertEqual(
             player_sources.SEARCH_SOURCE_ORDER[:5],
