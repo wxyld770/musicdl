@@ -1,0 +1,147 @@
+name: Soundtrack
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYER: examples/claudeai-modern-web-music-player
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      archive_sha256: ${{ steps.export.outputs.digest }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check JavaScript and test the release helper
+        run: |
+          for script in "$PLAYER"/static/*.js; do node --check "$script"; done
+          python3 "$PLAYER/deploy/test_update.py"
+
+      - name: Build the player
+        run: |
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --file "$PLAYER/deploy/Dockerfile" --tag "soundtrack:$GITHUB_SHA" .
+
+      - name: Run the player tests inside the image
+        run: |
+          docker run --rm -i "soundtrack:$GITHUB_SHA" python - <<'PY'
+          import sys
+          import unittest
+          suite = unittest.defaultTestLoader.discover(".")
+          if not suite.countTestCases():
+              sys.exit("No player tests discovered")
+          sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+
+      - name: Smoke test the image
+        run: |
+          container=$(docker run -d -p 127.0.0.1::5082 "soundtrack:$GITHUB_SHA")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 5082/tcp)
+          if ! curl -fsS --max-time 4 --retry 7 --retry-all-errors --retry-delay 1 "http://$address/api/sources" \
+              | jq -e 'type == "array" and length > 0 and all(.[]; (.id | type == "string") and (.default | type == "boolean"))' >/dev/null; then
+            docker logs "$container"
+            exit 1
+          fi
+
+      - name: Export the tested image
+        id: export
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && vars.DEPLOY_ENABLED == 'true'
+        run: |
+          archive="$RUNNER_TEMP/$GITHUB_SHA.tar.gz"
+          docker save "soundtrack:$GITHUB_SHA" | gzip -1 > "$archive"
+          digest=$(sha256sum "$archive")
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.export.outcome == 'success'
+        with:
+          name: soundtrack-${{ github.sha }}
+          path: ${{ runner.temp }}/${{ github.sha }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  deploy:
+    needs: ci
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: soundtrack-production
+      cancel-in-progress: false
+    steps:
+      - name: Check the current master commit
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: steps.tip.outputs.current == 'true'
+        with:
+          name: soundtrack-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+
+      - name: Upload and activate the release
+        id: activate
+        if: steps.tip.outputs.current == 'true'
+        env:
+          SSH_HOST: ${{ vars.SSH_HOST }}
+          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DIGEST: ${{ needs.ci.outputs.archive_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$SSH_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && "$SSH_PORT" =~ ^[0-9]+$ ]]
+          archive="$RUNNER_TEMP/release/$GITHUB_SHA.tar.gz"
+          printf '%s  %s\n' "$DIGEST" "$archive" | sha256sum -c -
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$keydir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$keydir/known_hosts"
+          remote=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+                  -o "UserKnownHostsFile=$keydir/known_hosts" -o ConnectTimeout=15
+                  -o ServerAliveInterval=30 -i "$keydir/key" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST")
+          # A unique partial path makes retries safe before the atomic rename.
+          dest="/var/lib/soundtrack-deploy/incoming/$GITHUB_SHA.tar.gz"
+          part="$dest.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT.part"
+          "${remote[@]}" "set -eu; umask 077; trap 'rm -f $part' EXIT; cat > '$part'; printf '%s  %s\n' '$DIGEST' '$part' | sha256sum -c -; mv -f -- '$part' '$dest'" < "$archive"
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            "${remote[@]}" "rm -f -- '$dest'"
+            echo "Skipped superseded commit $GITHUB_SHA."
+            exit 0
+          fi
+          "${remote[@]}" "sudo -n /usr/local/sbin/soundtrack-release '$GITHUB_SHA' '$DIGEST'"
+          echo "released=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check the public player
+        if: steps.activate.outputs.released == 'true'
+        run: |
+          curl -fsS --max-time 6 --retry 5 --retry-all-errors --retry-delay 2 https://music.5iyeji.xyz/api/sources \
+            | jq -e 'type == "array" and length > 0 and all(.[]; (.id | type == "string") and (.default | type == "boolean"))'
