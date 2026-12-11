@@ -1,0 +1,33 @@
+examples/claudeai-modern-web-music-player/static/app.js
+  s_b7b3f8c831bd58::t_ff640bbf2634b1 256,260-269,464
+  s_b7b3f8c831bd58::t_e4720a16dfe9f4 334-342,363,367-375
+  s_b7b3f8c831bd58::t_d453eb0ef7423e 427-431
+  s_b7b3f8c831bd58::t_30e3b9bfe7e166 408-410
+examples/claudeai-modern-web-music-player/player_embeds.py
+  s_b7b3f8c831bd58::t_42255fb0e9b62a 13-35,55,78-81,88
+examples/claudeai-modern-web-music-player/test_playback_registry.py
+  s_b7b3f8c831bd58::t_0b3b046114b51b 20,23-28,31-33,38-41,43
+  s_b7b3f8c831bd58::t_1d2cc7bb010e18 29
+examples/claudeai-modern-web-music-player/static/style.css
+  s_b7b3f8c831bd58::t_30e3b9bfe7e166 392-393
+examples/claudeai-modern-web-music-player/app.py
+  s_b7b3f8c831bd58::t_e4720a16dfe9f4 89
+  s_b7b3f8c831bd58::t_142e6e13f2b7b0 82,84-88,158-168,209-211
+  s_b7b3f8c831bd58::t_dfa421609c8dbf 400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "fb16c157c4c7b41bebd383a2c39c964507cf814a",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "deepseek-v4.1-flash-1017"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
