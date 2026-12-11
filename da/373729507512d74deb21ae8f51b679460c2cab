@@ -1,0 +1,51 @@
+examples/claudeai-modern-web-music-player/player_netease.py
+  s_b7b3f8c831bd58::t_22570bc2fe65b5 1-43,46-49,52,54-74,84,86-94,97-117,120-121,123-124,131-133,135-136,139,142
+  s_b7b3f8c831bd58::t_85477c3ec17425 44-45,50-51,53,75-83,85,118,122,125-126,128-130,134,137-138,141,143-147
+  s_b7b3f8c831bd58::t_99e5de55116687 119,127,140
+  s_b7b3f8c831bd58::t_d7cd8392200608 95-96
+examples/claudeai-modern-web-music-player/player_sources.py
+  s_b7b3f8c831bd58::t_c73e753713d450 21,53,59-60,83-94
+examples/claudeai-modern-web-music-player/search_jobs.py
+  s_b7b3f8c831bd58::t_65ae903ad1bfcc 1-13,15-36,40,43-47,50-76,78,81-83,86,88-97,101-108
+  s_b7b3f8c831bd58::t_7a3ffd7b24d879 14,37-39,41-42,48-49,77,79-80,84-85,87,98-100
+examples/claudeai-modern-web-music-player/static/app.js
+  s_b7b3f8c831bd58::t_c4a28045c4abd8 124,143,161,166,204-225,291,354,356-357,359
+  s_b7b3f8c831bd58::t_4f32bcf80039cf 183-184
+examples/claudeai-modern-web-music-player/test_douyin_search.py
+  s_b7b3f8c831bd58::t_2f6b5fc1137e84 5,9,25,27,31,33,35-38,98-113
+  s_b7b3f8c831bd58::t_f516ab56a870fe 1-4,6-8,10-24,26,28-30,32,34,39-97,114-117
+examples/claudeai-modern-web-music-player/app.py
+  s_b7b3f8c831bd58::t_4ad9745974242a 7-8,24-26,30,90-118,120,122,124,128-131,133,137,139-141,143-144,366
+  s_b7b3f8c831bd58::t_515f2245936f7e 28,337-338,356-359
+examples/claudeai-modern-web-music-player/test_search_jobs.py
+  s_b7b3f8c831bd58::t_8bf91266670339 1-173
+examples/claudeai-modern-web-music-player/douyin_search.py
+  s_b7b3f8c831bd58::t_f0550cc465bdc6 1-4,6-16,18-25,28-31,33-34,39-40,60-136,146-175,177-193
+  s_b7b3f8c831bd58::t_fb2aacfb2280b6 5,17,26-27,32,35-38,41-59,137-145,176
+examples/claudeai-modern-web-music-player/player_embeds.py
+  s_b7b3f8c831bd58::t_1dacfe0824e835 98-101
+examples/claudeai-modern-web-music-player/static/index.html
+  s_b7b3f8c831bd58::t_1dacfe0824e835 28,82-85
+examples/claudeai-modern-web-music-player/test_player_netease.py
+  s_b7b3f8c831bd58::t_d7cd8392200608 1-99
+examples/claudeai-modern-web-music-player/deploy/README.md
+  s_b7b3f8c831bd58::t_4f32bcf80039cf 24-25
+examples/claudeai-modern-web-music-player/static/style.css
+  s_b7b3f8c831bd58::t_1dacfe0824e835 140-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "da373729507512d74deb21ae8f51b679460c2cab",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
