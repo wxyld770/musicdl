@@ -252,9 +252,15 @@ function startPreviewFallback(q, primary, getCount, setCount) {
   fallbackES.addEventListener('done', () => {
     fallbackES?.close();
     fallbackES = null;
-    if (found) $('#searchNoticeText').textContent = '所选来源的曲目多为会员或付费版本，已补充 Apple Music 官方试听。点「完整版」可在 Apple Music 收听全曲。';
-    if (found) $('#searchNotice').hidden = false;
-    if (!getCount()) toast('暂无可播放结果，可换用其他音乐源');
+    if (found) {
+      $('#searchNoticeText').textContent = '所选来源的曲目多为会员或付费版本，已补充 Apple Music 官方试听。点「完整版」可在 Apple Music 收听全曲。';
+      $('#searchNotice').hidden = false;
+      $('#searchBtn').disabled = false;
+      setStatus(false, `共 ${getCount()} 首 · 含官方试听`);
+    } else if (!getCount()) {
+      setStatus(false, '0 首可播放');
+      toast('暂无可播放结果，可换用其他音乐源');
+    }
   });
   fallbackES.onerror = () => { fallbackES?.close(); fallbackES = null; };
 }
