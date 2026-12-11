@@ -117,6 +117,25 @@ class SearchPoolTests(unittest.TestCase):
 
 
 class StreamTests(unittest.TestCase):
+    def test_stream_iterator_releases_connection_even_without_response_close(self):
+        def open_search():
+            with app.app.test_request_context('/api/search?q=test&sources=NeteaseMusicClient'):
+                return app.api_search()
+
+        with patch.object(app, 'SEARCH_CONNECTIONS', threading.BoundedSemaphore(3)), \
+                patch.object(app, 'search_stream', side_effect=lambda *_: iter(['event: done\n\n'])):
+            for _ in range(5):
+                response = open_search()
+                next(response.response)
+                response.response.close()
+                self.assertEqual(list(open_search().response), ['retry: 10000\n\n', 'event: done\n\n'])
+                response.close()  # A late WSGI close must not release a second permit.
+            pending = [open_search() for _ in range(3)]
+            self.assertEqual(open_search()[1], 429)
+            for response in pending:
+                response.close()
+            self.assertEqual(list(open_search().response), ['retry: 10000\n\n', 'event: done\n\n'])
+
     def test_selected_source_streams_playable_and_catalog_events_and_replays_both(self):
         source = 'NeteaseMusicClient'
         songs = [SongInfo(source=source, identifier=id_, ext=ext, song_name='Song', singers='Singer')

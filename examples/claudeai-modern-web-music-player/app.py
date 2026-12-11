@@ -17,7 +17,7 @@ import uuid
 import json
 import queue
 import threading
-from contextlib import closing
+from contextlib import ExitStack, closing
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context, has_request_context
 
@@ -360,14 +360,18 @@ def api_search():
     if not SEARCH_CONNECTIONS.acquire(blocking=False):
         return jsonify(error='搜索繁忙，请稍后重试'), 429
 
-    @stream_with_context
+    permit = ExitStack()
+    permit.callback(SEARCH_CONNECTIONS.release)
+
     def generate():
-        yield 'retry: 10000\n\n'
-        yield from search_stream(keyword, sources)
+        # Some WSGI disconnect paths finalize only the iterator.
+        with permit:
+            yield 'retry: 10000\n\n'
+            yield from search_stream(keyword, sources)
 
     response = Response(generate(), mimetype='text/event-stream',
                         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
-    response.call_on_close(SEARCH_CONNECTIONS.release)
+    response.call_on_close(permit.close)  # Also covers a response closed before iteration.
     return response
 
 
