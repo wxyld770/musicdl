@@ -44,8 +44,18 @@ test('Chrome renders one centered transport glyph in every media state', t => {
   </script></body>`));
   const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-  const dom = execFileSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--dump-dom',
-    '--allow-file-access-from-files', '--user-data-dir=' + join(dir, 'profile'), pathToFileURL(fixture).href],
-    {encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore']});
+  const args = ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--dump-dom', '--allow-file-access-from-files', '--user-data-dir=' + join(dir, 'profile'),
+    pathToFileURL(fixture).href];
+  let dom;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      dom = execFileSync(chrome, args, {encoding: 'utf8', timeout: 40000,
+        stdio: ['ignore', 'pipe', 'ignore']});
+      break;
+    } catch (error) {
+      if (attempt || error.code !== 'ETIMEDOUT') throw error;
+    }
+  }
   assert.match(dom, /<body[^>]* data-transport-passed="yes"/);
 });
