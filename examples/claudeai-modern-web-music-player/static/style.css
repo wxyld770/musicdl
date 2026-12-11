@@ -137,6 +137,12 @@ body{display:grid;grid-template-rows:auto auto 1fr var(--player-h);height:100vh}
 .r-act .a-dl.busy svg{animation:spin .8s linear infinite}
 
 /* ---------- placeholder ---------- */
+#catalogSection {margin:16px 0;color:var(--muted);font-size:14px}
+#catalogSection summary {cursor:pointer;padding:8px 0}
+#catalogResults {list-style:none;padding:0}
+#catalogResults li {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+#catalogResults li span {min-width:0;overflow-wrap:anywhere}
+#catalogResults li a {flex-shrink:0;color:var(--mint)}
 .placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-align:center;padding:8vh 20px;color:var(--muted)}
 .placeholder-viz{display:flex;align-items:flex-end;gap:5px;height:54px;margin-bottom:26px}

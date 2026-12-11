@@ -18,6 +18,7 @@ from musicdl.modules.utils.misc import AudioLinkTester, usesearchheaderscookies
 # Order doubles as scheduling priority when the user selects every platform.
 SOURCE_NAMES = {
     'NeteaseMusicClient': ('网易云音乐', 'Netease'),
+    'DouyinMusicClient': ('抖音', '抖音'),
     'QQMusicClient': ('QQ音乐', 'QQ'),
     'MiguMusicClient': ('咪咕音乐', 'Migu'),
     'KuwoMusicClient': ('酷我音乐', 'Kuwo'),
@@ -49,13 +50,14 @@ DOMESTIC_SEARCH_ORDER = (
     'KuwoMusicClient', 'MiguMusicClient', 'QQMusicClient', 'NeteaseMusicClient',
     'KugouMusicClient', 'BilibiliMusicClient', 'QianqianMusicClient',
     'XimalayaMusicClient', 'LizhiMusicClient', 'QingtingMusicClient',
-    'LRTSMusicClient', 'FiveSingMusicClient', 'BodianMusicClient',
+    'LRTSMusicClient', 'FiveSingMusicClient', 'BodianMusicClient', 'DouyinMusicClient',
 )
 SUPPORTED_SOURCES = {key: {'label': label, 'short': short, 'default': True}
                      for key, (label, short) in SOURCE_NAMES.items()}
 SEARCH_SOURCE_ORDER = [source for source in DOMESTIC_SEARCH_ORDER if source in SUPPORTED_SOURCES]
 SEARCH_SOURCE_ORDER.extend(source for source in SOURCE_NAMES if source not in SEARCH_SOURCE_ORDER)
-EMBED_SOURCES = {'AppleMusicClient', 'YouTubeMusicClient', 'StreetVoiceMusicClient'}
+EMBED_SOURCES = {'AppleMusicClient', 'YouTubeMusicClient', 'StreetVoiceMusicClient', 'DouyinMusicClient'}
+FAST_SEARCH_SOURCES = ('NeteaseMusicClient', 'DouyinMusicClient', 'AppleMusicClient', 'StreetVoiceMusicClient')
 WEB_FORMATS = {'mp3', 'mp4', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'webm'}
 # Kuwo serves these two shared audio messages in place of unrelated recordings.
 # Check the bytes as well as the size so genuine short tracks stay playable.
@@ -76,6 +78,20 @@ _prefetch_slot = threading.BoundedSemaphore(1)
 
 class PrefetchBusy(Exception):
     """Background work yields immediately when no search capacity is available."""
+
+
+def fast_source_results(source, keyword, *, cancelled):
+    if cancelled.is_set():
+        return
+    if source == 'NeteaseMusicClient':
+        from player_netease import search_public_netease
+        yield from search_public_netease(keyword, SEARCH_SIZE_PER_SOURCE, cancelled=cancelled)
+        return
+    from player_embeds import search_embedded
+    for song in search_embedded(source, keyword, None, SEARCH_SIZE_PER_SOURCE):
+        if cancelled.is_set():
+            break
+        yield song
 
 
 def is_kuwo_notice(prefix):

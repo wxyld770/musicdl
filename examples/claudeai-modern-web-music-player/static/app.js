@@ -121,6 +121,7 @@ function goHome() {
   $('#searchBtn').disabled = false;
   $('#backToDiscovery').hidden = true;
   $('#results').replaceChildren();
+  resetCatalog();
   $('#resultsHead').hidden = $('#placeholder').hidden = true;
   setStatus(false, '');
   $('#discovery').hidden = false;
@@ -139,9 +140,9 @@ function runSearch(q = $('#searchInput').value.trim()) {
   tracks.clear();
   searchCollection = {songs: [], resolve: resolveSearchSong};
   $('#results').innerHTML = '';
+  resetCatalog();
   $('#placeholder').hidden = true;
   $('#resultsHead').hidden = false;
-  $('#searchBtn').disabled = true;
 
   const srcs = activeSources();
   if (!srcs.length) {
@@ -157,6 +158,12 @@ function runSearch(q = $('#searchInput').value.trim()) {
   const es = new EventSource(url);
   searchES = es;
 
+  es.addEventListener('catalog', ev => {
+    if (searchES !== es) return;
+    const first = $('#catalogSection').hidden;
+    addCatalogRow(JSON.parse(ev.data));
+    if (first && count === 0) $('#catalogSection').open = true;
+  });
   es.addEventListener('result', (ev) => {
     if (searchES !== es) return;
     const t = JSON.parse(ev.data);
@@ -173,7 +180,8 @@ function runSearch(q = $('#searchInput').value.trim()) {
     $('#searchBtn').disabled = false;
     if (count === 0) {
       $('#resultsHead').hidden = true;
-      $('#placeholder').hidden = false;
+      const hasCatalog = $('#catalogResults').childElementCount > 0;
+      $('#placeholder').hidden = hasCatalog;
       setStatus(false, '');
     } else {
       setStatus(false, `共 ${count} 首`);
@@ -191,6 +199,28 @@ function runSearch(q = $('#searchInput').value.trim()) {
 function setStatus(busy, text) {
   const el = $('#searchStatus');
   el.innerHTML = (busy ? '<span class="spin"></span>' : '') + (text || '');
+}
+
+function resetCatalog() {
+  $('#catalogResults').replaceChildren();
+  $('#catalogSection').hidden = true;
+  $('#catalogSection').open = false;
+}
+
+function addCatalogRow(track) {
+  if (track.source_id !== 'NeteaseMusicClient' || !/^\d+$/.test(track.identifier)) return;
+  const row = document.createElement('li');
+  const name = document.createElement('span');
+  name.textContent = [track.song_name, track.singers].filter(Boolean).join(' · ');
+  const link = document.createElement('a');
+  link.href = 'https://music.163.com/song?id=' + track.identifier;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = '去网易云收听 ↗';
+  row.append(name, link);
+  $('#catalogResults').append(row);
+  $('#catalogCount').textContent = String($('#catalogResults').childElementCount);
+  $('#catalogSection').hidden = false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,6 +288,7 @@ function embedAddress(value) {
   try { url = new URL(value); } catch { throw new Error('平台播放器地址无效'); }
   if (!url.username && !url.password &&
       (url.origin === 'https://embed.music.apple.com' ||
+       (url.origin === 'https://open.douyin.com' && url.pathname === '/player/video' && /^\d{15,20}$/.test(url.searchParams.get('vid'))) ||
        (url.origin === 'https://streetvoice.com' && url.pathname === '/music/embed/' && /^[0-9]+$/.test(url.searchParams.get('id'))) ||
        (url.origin === 'https://www.youtube-nocookie.com' && /^\/embed\/[A-Za-z0-9_-]{11}$/.test(url.pathname)))) return url;
   throw new Error('平台播放器地址无效');
@@ -320,10 +351,12 @@ function play(token) {
     const frame = document.createElement('iframe');
     frame.title = [t.song_name, t.source, '播放器'].filter(Boolean).join(' · ');
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    frame.allow = 'encrypted-media; fullscreen';
+    frame.allow = 'autoplay; encrypted-media; fullscreen';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation');
+    const douyin = url.hostname === 'open.douyin.com';
+    if (douyin) url.searchParams.set('autoplay', '1');
     frame.src = url.href;
-    document.body.dataset.embed = url.hostname === 'www.youtube-nocookie.com' ? 'video' : 'audio';
+    document.body.dataset.embed = douyin || url.hostname === 'www.youtube-nocookie.com' ? 'video' : 'audio';
     $('#embedPlayer').append(frame);
     library.addActions($('#embedActions'), t);
     $('#embedPlayer').hidden = $('#embedActions').hidden = $('#closeEmbed').hidden = false;

@@ -21,6 +21,8 @@ GitHub Actions 的 [Soundtrack 工作流](../../../.github/workflows/soundtrack.
 
 账号、会话、收藏和歌单持久化在宿主机 `/var/lib/soundtrack/player.sqlite3`，下载文件在 `/var/lib/soundtrack/downloads/`。备份数据库可使用 SQLite 的在线备份命令，下载文件单独备份。容器运行 UID/GID 由 `/etc/sysconfig/soundtrack` 的 `SOUNDTRACK_UID`、`SOUNDTRACK_GID` 指定，该身份需要能写入数据目录。
 
+抖音搜索默认匹配已收录作品，也支持直接粘贴公开视频的分享链接。要把关键词搜索扩展到 Brave 已索引的抖音公开视频，可将已开通 Web Search 的 API 密钥放入宿主机 `/var/lib/soundtrack/brave-search.key`，限制为仅服务账号可读。自行启动应用时也可设置 `BRAVE_SEARCH_API_KEY`。可播放范围以抖音官方播放器对每个作品的授权为准。
+
 修改发布脚本或服务单元后，管理员从**已核对版本的仓库文件**更新服务器配置。在服务器上进入本示例的 `deploy/` 后执行：
 
 ```bash

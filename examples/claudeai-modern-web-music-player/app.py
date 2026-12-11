@@ -4,10 +4,8 @@ Function:
 
     The hard, slow part of musicdl is search: for every track it resolves the real
     audio URL (network round-trips), which is why a naive blocking call feels frozen.
-    This server never blocks on that. It drives musicdl's per-result `_search` itself,
-    watches the shared result list grow, and streams every track to the browser the
-    instant it is resolved (Server-Sent Events). A per-source watchdog abandons any
-    source that hangs, so one stuck platform can never freeze the whole UI.
+    Fast public catalogs and musicdl resolvers run in separate bounded pools.
+    Each source streams results to all browsers searching the same keyword.
 
 Author:
     Built on top of CharlesPikachu/musicdl.
@@ -19,15 +17,17 @@ import uuid
 import json
 import queue
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context, has_request_context
 
-from player_sources import (EMBED_SOURCES, MAX_SEARCH_SOURCES, NOTICE_PREFIX_BYTES, SEARCH_SOURCE_ORDER,
-                            SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy, is_kuwo_notice, source_results)
+from player_sources import (EMBED_SOURCES, FAST_SEARCH_SOURCES, MAX_SEARCH_SOURCES, NOTICE_PREFIX_BYTES,
+                            SEARCH_SOURCE_ORDER, SUPPORTED_SOURCES, WEB_FORMATS, PrefetchBusy,
+                            fast_source_results, is_kuwo_notice, source_results)
 from player_embeds import apple_song_from_metadata, search_embedded
+from douyin_search import has_search_index, is_douyin_reference
 from playback_registry import TrackRegistry
+from search_jobs import SearchPool
 from accounts import init_accounts
 from discovery import FETCHERS, create_discovery
 from library_store import init_library
@@ -87,68 +87,61 @@ def _track_payload(song_info, token, source=None):
 # ---------------------------------------------------------------------------
 # streaming search: drive musicdl per result, emit each track as it resolves
 # ---------------------------------------------------------------------------
+def _search_events(source, keyword, cancelled):
+    loader = fast_source_results if source in FAST_SEARCH_SOURCES else source_results
+    seen = set()
+    with closing(loader(source, keyword, cancelled=cancelled)) as songs:
+        for song in songs:
+            if cancelled.is_set():
+                return
+            identifier = str(song.identifier or '')
+            key = identifier or (song.song_name, song.singers, song.album)
+            if song.ext == 'catalog':
+                if source == 'NeteaseMusicClient' and re.fullmatch(r'[0-9]{1,24}', identifier):
+                    if ('catalog', key) not in seen and ('result', key) not in seen:
+                        seen.add(('catalog', key))
+                        yield 'catalog', {'identifier': identifier, 'source_id': source,
+                                          'song_name': song.song_name, 'singers': song.singers}
+            elif ('result', key) not in seen:
+                seen.add(('result', key))
+                token, song = REGISTRY.publish(song, source)
+                yield 'result', _track_payload(song, token, source)
+
+
+def _token_valid(token):
+    return REGISTRY.get(token) is not None
+
+
+FAST_SEARCH_POOL = SearchPool(FAST_SEARCH_SOURCES, 3, _search_events, _token_valid)
+SEARCH_POOL = SearchPool(SEARCH_SOURCE_ORDER, MAX_SEARCH_SOURCES, _search_events, _token_valid)
+
+
 def search_stream(keyword, sources):
-    '''Generator yielding SSE messages. Every source runs concurrently; each
-    resolved track is pushed the moment musicdl appends it to its result list.'''
+    '''Stream all selected catalogs, sharing in-flight source searches across browsers.'''
     out = queue.Queue()
-    cancelled = threading.Event()
-    active_lock = threading.Lock()
-    active = {'n': 0}
+    valid = [s for s in dict.fromkeys((*FAST_SEARCH_SOURCES, *SEARCH_SOURCE_ORDER)) if s in sources]
 
-    def emit(event, data):
-        out.put(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n')
-
-    def run_source(source):
-        seen = set()
-        try:
-            count = 0
-            timed_out = False
-            try:
-                for song in source_results(source, keyword, cancelled=cancelled):
-                    ident = (source, song.identifier or (song.song_name, song.singers, song.album))
-                    if ident in seen:
-                        continue
-                    seen.add(ident)
-                    token, song = REGISTRY.publish(song, source)
-                    emit('result', _track_payload(song, token, source))
-                    count += 1
-            except TimeoutError:
-                timed_out = True
-            emit('source_done', {'source': source, 'count': count, 'timed_out': timed_out})
-        except Exception as err:
-            emit('source_error', {'source': source, 'message': str(err)})
-        finally:
-            with active_lock:
-                active['n'] -= 1
-                if active['n'] == 0:
-                    out.put(None)  # sentinel: all sources finished
-
-    valid = [s for s in SEARCH_SOURCE_ORDER if s in sources]
-    if not valid:
-        yield 'event: done\ndata: {"count": 0}\n\n'
-        return
-
-    active['n'] = len(valid)
-    executor = ThreadPoolExecutor(max_workers=min(len(valid), MAX_SEARCH_SOURCES))
+    remaining = len(valid)
     total = 0
     try:
         for source in valid:
-            emit('source_start', {'source': source, 'label': SUPPORTED_SOURCES[source]['label']})
-            executor.submit(run_source, source)
-        while True:
+            out.put(('source_start', {'source': source, 'label': SUPPORTED_SOURCES[source]['label']}))
+            pool = FAST_SEARCH_POOL if source in FAST_SEARCH_SOURCES else SEARCH_POOL
+            pool.subscribe(source, keyword, out)
+        while remaining:
             try:
-                msg = out.get(timeout=2)
+                event, data = out.get(timeout=1)
             except queue.Empty:
                 yield ': waiting\n\n'
                 continue
-            if msg is None:
-                break
-            if msg.startswith('event: result'):
+            if event == 'result':
                 total += 1
-            yield msg
+            elif event in ('source_done', 'source_error'):
+                remaining -= 1
+            yield f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'
     finally:
-        cancelled.set()
-        executor.shutdown(wait=False, cancel_futures=True)
+        FAST_SEARCH_POOL.unsubscribe(out)
+        SEARCH_POOL.unsubscribe(out)
     yield f'event: done\ndata: {{"count": {total}}}\n\n'
 
 
@@ -341,7 +334,8 @@ def static_files(fname):
 @app.route('/api/sources')
 def api_sources():
     return jsonify([
-        {'id': sid, 'label': SUPPORTED_SOURCES[sid]['label'],
+        {'id': sid, 'label': '抖音（已收录作品）' if sid == 'DouyinMusicClient' and not has_search_index()
+         else SUPPORTED_SOURCES[sid]['label'],
          'short': SUPPORTED_SOURCES[sid]['short'], 'default': SUPPORTED_SOURCES[sid]['default'],
          'discovery': sid in FETCHERS}
         for sid in SOURCE_ORDER
@@ -359,14 +353,17 @@ def api_search():
         sources = [s for s in SOURCE_ORDER if SUPPORTED_SOURCES[s]['default']]
     if not keyword:
         return jsonify({'error': '请输入搜索关键词'}), 400
+    if len(keyword) > 2048:
+        return jsonify(error='搜索内容过长'), 400
+    if is_douyin_reference(keyword):
+        sources = [s for s in sources if s == 'DouyinMusicClient']
     if not SEARCH_CONNECTIONS.acquire(blocking=False):
         return jsonify(error='搜索繁忙，请稍后重试'), 429
 
     @stream_with_context
     def generate():
         yield 'retry: 10000\n\n'
-        for msg in search_stream(keyword, sources):
-            yield msg
+        yield from search_stream(keyword, sources)
 
     response = Response(generate(), mimetype='text/event-stream',
                         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

@@ -95,6 +95,10 @@ def _streetvoice_songs(keyword, identifier, limit):
 
 
 def search_embedded(source, keyword, identifier, limit):
+    if source == 'DouyinMusicClient':
+        from douyin_search import search_douyin
+        yield from search_douyin(keyword, identifier, limit)
+        return
     if source == 'StreetVoiceMusicClient':
         yield from _streetvoice_songs(keyword, identifier, limit)
         return
