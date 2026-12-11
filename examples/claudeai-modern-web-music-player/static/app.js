@@ -12,6 +12,7 @@ let currentToken = null;
 let searchES = null;
 let sources = [];
 let searchQuery = '';
+let fallbackES = null;
 
 /* ------------------------------------------------------------------ */
 /* sources / chips                                                     */
@@ -112,16 +113,25 @@ function activeSources() {
 $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
 $('#searchInput').addEventListener('input', e => { if (searchQuery && !e.target.value.trim()) goHome(); });
 $('#backToDiscovery').onclick = goHome;
+$('#broadenSearch').onclick = () => {
+  for (const id of ['AppleMusicClient', 'YouTubeMusicClient', 'DouyinMusicClient']) {
+    const chip = document.querySelector(`.chip[data-id="${id}"]`);
+    if (chip) setChip(chip, true);
+  }
+  sourceSelectionChanged();
+};
 
 function goHome() {
   closePlaylistDetail();
   if (searchES) { searchES.close(); searchES = null; }
+  if (fallbackES) { fallbackES.close(); fallbackES = null; }
   searchQuery = '';
   $('#searchInput').value = '';
   $('#searchBtn').disabled = false;
   $('#backToDiscovery').hidden = true;
   $('#results').replaceChildren();
   resetCatalog();
+  $('#searchNotice').hidden = true;
   $('#resultsHead').hidden = $('#placeholder').hidden = true;
   setStatus(false, '');
   $('#discovery').hidden = false;
@@ -133,6 +143,7 @@ function runSearch(q = $('#searchInput').value.trim()) {
   if (!q) { goHome(); return; }
   closePlaylistDetail();
   if (searchES) { searchES.close(); searchES = null; }
+  if (fallbackES) { fallbackES.close(); fallbackES = null; }
   searchQuery = q;
   $('#discovery').hidden = true;
   $('#backToDiscovery').hidden = false;
@@ -141,6 +152,7 @@ function runSearch(q = $('#searchInput').value.trim()) {
   searchCollection = {songs: [], resolve: resolveSearchSong};
   $('#results').innerHTML = '';
   resetCatalog();
+  $('#searchNotice').hidden = true;
   $('#placeholder').hidden = true;
   $('#resultsHead').hidden = false;
 
@@ -152,17 +164,26 @@ function runSearch(q = $('#searchInput').value.trim()) {
     return;
   }
   let count = 0;
+  const sourceLabels = Object.fromEntries(sources.map(s => [s.id, s.label]));
+  const failedSources = new Set();
   setStatus(true, '搜索中…');
 
   const url = `/api/search?q=${encodeURIComponent(q)}&sources=${srcs.join(',')}`;
   const es = new EventSource(url);
   searchES = es;
 
+  let fallbackStarted = false;
   es.addEventListener('catalog', ev => {
     if (searchES !== es) return;
     const first = $('#catalogSection').hidden;
     addCatalogRow(JSON.parse(ev.data));
-    if (first && count === 0) $('#catalogSection').open = true;
+    if (first && count === 0) {
+      $('#catalogSection').open = true;
+      if (!fallbackStarted && !activeSources().includes('AppleMusicClient')) {
+        fallbackStarted = true;
+        startPreviewFallback(q, es, () => count, value => { count = value; });
+      }
+    }
   });
   es.addEventListener('result', (ev) => {
     if (searchES !== es) return;
@@ -174,16 +195,34 @@ function runSearch(q = $('#searchInput').value.trim()) {
     count++;
     setStatus(true, `已找到 ${count} 首…`);
   });
+  es.addEventListener('source_done', ev => {
+    if (searchES !== es) return;
+    const source = JSON.parse(ev.data);
+    if (source.timed_out) failedSources.add(source.source);
+    if (!count) setStatus(true, `已找到 ${$('#catalogResults').childElementCount} 首会员/付费，等待可播放版本…`);
+  });
+  es.addEventListener('source_error', ev => {
+    if (searchES === es) failedSources.add(JSON.parse(ev.data).source);
+  });
   es.addEventListener('done', () => {
     if (searchES !== es) return;
     es.close(); searchES = null;
     $('#searchBtn').disabled = false;
+    const catalogCount = $('#catalogResults').childElementCount;
     if (count === 0) {
       $('#resultsHead').hidden = true;
-      const hasCatalog = $('#catalogResults').childElementCount > 0;
+      const hasCatalog = catalogCount > 0;
       $('#placeholder').hidden = hasCatalog;
-      setStatus(false, '');
+      const reasons = [];
+      if (hasCatalog) reasons.push(`所选来源只返回了 ${catalogCount} 首会员或付费曲目，暂无站内可播放版本`);
+      else reasons.push('所选来源暂无可播放结果');
+      if (failedSources.size) reasons.push('响应超时：' + [...failedSources].map(id => sourceLabels[id] || id).join('、'));
+      reasons.push('可以换用 Apple Music、YouTube 或抖音重新搜索');
+      $('#searchNoticeText').textContent = reasons.join('。') + '。';
+      $('#searchNotice').hidden = false;
+      setStatus(false, hasCatalog ? `0 首可播放 · ${catalogCount} 首会员/付费` : '0 首可播放');
     } else {
+      $('#searchNotice').hidden = true;
       setStatus(false, `共 ${count} 首`);
     }
   });
@@ -194,6 +233,30 @@ function runSearch(q = $('#searchInput').value.trim()) {
     setStatus(false, count ? `共 ${count} 首` : '');
     if (count === 0) toast('搜索连接中断，请重试');
   };
+}
+
+function startPreviewFallback(q, primary, getCount, setCount) {
+  fallbackES = new EventSource(`/api/search?q=${encodeURIComponent(q)}&sources=AppleMusicClient`);
+  let found = 0;
+  fallbackES.addEventListener('result', ev => {
+    if (searchES !== primary || fallbackES === null) return;
+    const t = JSON.parse(ev.data);
+    tracks.set(t.token, t);
+    playbackCache.remember(playbackCache.key(searchCollection, t), t);
+    searchCollection.songs.push(t);
+    addRow(t, searchCollection.songs.length - 1);
+    found++;
+    setCount(getCount() + 1);
+    setStatus(true, `已找到 ${getCount()} 首，补充 Apple Music 试听…`);
+  });
+  fallbackES.addEventListener('done', () => {
+    fallbackES?.close();
+    fallbackES = null;
+    if (found) $('#searchNoticeText').textContent = '所选来源的曲目多为会员或付费版本，已补充 Apple Music 官方试听。点「完整版」可在 Apple Music 收听全曲。';
+    if (found) $('#searchNotice').hidden = false;
+    if (!getCount()) toast('暂无可播放结果，可换用其他音乐源');
+  });
+  fallbackES.onerror = () => { fallbackES?.close(); fallbackES = null; };
 }
 
 function setStatus(busy, text) {

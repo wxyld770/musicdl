@@ -136,6 +136,13 @@ body{display:grid;grid-template-rows:auto auto 1fr var(--player-h);height:100vh}
 .r-act .a-dl.busy{pointer-events:none}
 .r-act .a-dl.busy svg{animation:spin .8s linear infinite}
 
+/* ---------- search notice ---------- */
+.search-notice{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:4px 0 14px;padding:12px 14px;border:1px solid var(--line-2);border-radius:10px;background:var(--ink-2);color:var(--muted);font-size:13px;line-height:1.5}
+.search-notice[hidden]{display:none}
+.search-notice button{flex-shrink:0;padding:7px 12px;border-radius:8px;background:var(--ink-4);color:var(--text);font-size:12px}
+.search-notice button:hover{background:var(--grad);color:#1a1020}
+@media (max-width:640px){.search-notice{align-items:flex-start;flex-direction:column}.search-notice button{width:100%}}
+
 /* ---------- placeholder ---------- */
 #catalogSection {margin:16px 0;color:var(--muted);font-size:14px}
 #catalogSection summary {cursor:pointer;padding:8px 0}
