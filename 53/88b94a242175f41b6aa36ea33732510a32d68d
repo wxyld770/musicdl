@@ -1,0 +1,19 @@
+examples/claudeai-modern-web-music-player/test_play_button.cjs
+  s_b7b3f8c831bd58::t_bfe78c6975f5e0 47-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "5388b94a242175f41b6aa36ea33732510a32d68d",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "deepseek-v4.1-flash-1017"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
