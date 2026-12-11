@@ -10,6 +10,29 @@ from bs4 import BeautifulSoup
 from musicdl.modules.utils.data import SongInfo
 
 
+def _preview_song(item, identifier, title='', artists='', album='', duration=''):
+    preview = item.get('previewUrl') or ''
+    catalog = item.get('trackViewUrl') or ''
+    try:
+        audio = urlsplit(preview)
+        page = urlsplit(catalog)
+        if (audio.scheme != 'https' or audio.hostname != 'audio-ssl.itunes.apple.com'
+                or page.scheme != 'https' or not (page.hostname or '').endswith('music.apple.com')):
+            return None
+    except ValueError:
+        return None
+    seconds = (item.get('trackTimeMillis') or 0) // 1000
+    cover = item.get('artworkUrl100') or ''
+    return SongInfo(source='AppleMusicClient', identifier=identifier, ext='m4a',
+                    song_name=title or item.get('trackName') or '',
+                    singers=artists or item.get('artistName') or '',
+                    album=album or item.get('collectionName') or '',
+                    duration=duration or (f'{seconds // 60}:{seconds % 60:02d}' if seconds else ''),
+                    cover_url=cover if (urlsplit(cover).hostname or '').endswith('.mzstatic.com') else '',
+                    download_url=preview, download_url_status={'ok': True, 'ctype': 'audio/x-m4p'},
+                    raw_data={'catalog_url': page.geturl(), 'preview': True})
+
+
 def apple_song_from_metadata(item):
     """Build the official player for a catalog track already known to the server."""
     identifier = str(item.get('identifier', ''))
@@ -29,7 +52,7 @@ def apple_song_from_metadata(item):
     return SongInfo(source='AppleMusicClient', identifier=identifier, ext='embed',
                     song_name=label('song_name'), singers=label('singers'), album=label('album'),
                     duration=label('duration'), cover_url=cover,
-                    raw_data={'embed_url': 'https://embed.music.apple.com/hk/song/' + identifier})
+                    raw_data={'catalog_url': 'https://music.apple.com/hk/song/' + identifier})
 
 
 def _apple_songs(keyword, identifier, limit):
@@ -52,14 +75,17 @@ def _apple_songs(keyword, identifier, limit):
         catalog = urlsplit(item.get('trackViewUrl') or '')
         if catalog.hostname != 'music.apple.com' or not catalog.path.startswith('/hk/album/'):
             continue
-        url = 'https://embed.music.apple.com' + catalog.path + '?i=' + song_id
+        song = _preview_song(item, song_id)
+        if song is not None:
+            yield song
+            continue
         seconds = (item.get('trackTimeMillis') or 0) // 1000
         cover = item.get('artworkUrl100') or ''
         yield SongInfo(source='AppleMusicClient', identifier=song_id, ext='embed',
                        song_name=item['trackName'], singers=item.get('artistName'), album=item.get('collectionName'),
                        duration=f'{seconds // 60}:{seconds % 60:02d}' if seconds else '',
                        cover_url=cover if (urlsplit(cover).hostname or '').endswith('.mzstatic.com') else '',
-                       raw_data={'embed_url': url})
+                       raw_data={'catalog_url': catalog.geturl()})
 
 
 def _youtube_song(video_id, title, artists='', album='', duration=''):

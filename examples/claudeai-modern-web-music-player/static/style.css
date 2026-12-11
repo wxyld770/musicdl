@@ -389,3 +389,5 @@ button:disabled{cursor:wait;opacity:.55}
   .detail-cover{width:64px}
   .detail-track{gap:8px;padding-inline:4px}
 }
+.r-act .a-catalog{display:inline-flex;align-items:center;flex-shrink:0;padding:0 8px;height:32px;border-radius:9px;background:var(--ink-3);color:var(--mint);font-size:11px;white-space:nowrap}
+.r-act .a-catalog:hover{background:var(--ink-4)}

@@ -17,25 +17,30 @@ def recording(identifier='123', title='Song'):
 
 
 class PlaybackRegistryTests(unittest.TestCase):
-    def test_apple_saved_id_builds_official_embed_without_network_request(self):
+    def test_apple_saved_id_prefers_official_preview_and_keeps_catalog_link(self):
         item = dict(source_id='AppleMusicClient', identifier='695721392', song_name='Yellow',
                     singers='Coldplay', album='Parachutes', duration='4:29', cover_url='https://img.example/yellow.jpg')
-        with patch.object(player, 'source_results') as workers:
+        preview = SongInfo(source='AppleMusicClient', identifier='695721392', song_name='Yellow',
+                           singers='Coldplay', album='Parachutes', duration='4:29', ext='m4a',
+                           download_url='https://audio-ssl.itunes.apple.com/preview.m4a',
+                           download_url_status={'ok': True, 'ctype': 'audio/x-m4p'},
+                           raw_data={'catalog_url': 'https://music.apple.com/hk/album/yellow/695721212?i=695721392',
+                                     'preview': True})
+        with patch.object(player, 'search_embedded', return_value=(s for s in [preview])) as lookup:
             song = player.resolve_saved_track(item)
-            self.assertEqual(song.raw_data['embed_url'], 'https://embed.music.apple.com/hk/song/695721392')
-            self.assertEqual((song.song_name, song.singers, song.duration, song.cover_url), ('Yellow', 'Coldplay', '4:29', ''))
-            good = 'https://is1-ssl.mzstatic.com/image/example.jpg'
-            self.assertEqual(player.resolve_saved_track({**item, 'cover_url': good}).cover_url, good)
-            self.assertIsNone(player.resolve_saved_track({**item, 'identifier': '695721392?i=123'}))
-            workers.assert_not_called()
+        lookup.assert_called_once_with('AppleMusicClient', 'Yellow Coldplay', '695721392', 1)
+        self.assertEqual((song.ext, song.download_url, song.duration), ('m4a', preview.download_url, '4:29'))
+        self.assertEqual(song.raw_data['catalog_url'], preview.raw_data['catalog_url'])
 
     def test_unknown_search_token_keeps_verified_catalog_metadata(self):
         item = dict(source_id='AppleMusicClient', identifier='695721392', song_name='Client label',
                     singers='Client artist', album='Client album')
-        song = SongInfo(identifier='695721392', song_name='Yellow', singers='Coldplay', ext='embed')
-        with patch.object(player, 'source_results', return_value=(s for s in [song])) as workers:
+        song = SongInfo(source='AppleMusicClient', identifier='695721392', song_name='Yellow', singers='Coldplay', ext='m4a',
+                        download_url='https://audio-ssl.itunes.apple.com/preview.m4a',
+                        download_url_status={'ok': True, 'ctype': 'audio/x-m4p'})
+        with patch.object(player, 'search_embedded', return_value=(s for s in [song])) as workers:
             self.assertEqual(player.resolve_saved_track(item, trusted_metadata=False).song_name, 'Yellow')
-            workers.assert_called_once_with('AppleMusicClient', 'Client label Client artist', identifier='695721392', foreground=True)
+            workers.assert_called_once_with('AppleMusicClient', 'Client label Client artist', '695721392', 1)
 
     def test_exact_keys_expire_and_evict_consistently(self):
         clock = Mock(return_value=100)

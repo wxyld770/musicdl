@@ -79,8 +79,14 @@ def _track_payload(song_info, token, source=None):
         'has_lyric': bool(getattr(song_info, 'lyric', None)),
         'lossless': ext in {'flac', 'wav', 'ape', 'alac'},
     }
+    raw = song_info.raw_data or {}
     if source in EMBED_SOURCES and ext == 'embed':
-        payload['embed_url'] = song_info.raw_data['embed_url']
+        payload['embed_url'] = raw['embed_url']
+    if raw.get('catalog_url'):
+        payload['catalog_url'] = raw['catalog_url']
+    if raw.get('preview'):
+        payload['preview'] = True
+        payload['preview_url'] = s(song_info.download_url)
     return payload
 
 
@@ -148,9 +154,18 @@ def search_stream(keyword, sources):
 def resolve_saved_track(item, *, prefetch=False, trusted_metadata=True):
     '''Refresh expiring playback URLs without substituting another recording.'''
     keyword = f"{item['song_name']} {item['singers']}".strip()
-    if item['source_id'] == 'AppleMusicClient' and item['identifier'] and trusted_metadata:
-        return apple_song_from_metadata(item)
     try:
+        if item['source_id'] == 'AppleMusicClient' and item['identifier']:
+            results = search_embedded('AppleMusicClient', keyword, item['identifier'], 1)
+            with closing(results) as songs:
+                for song in songs:
+                    if str(song.identifier) == item['identifier']:
+                        if trusted_metadata:
+                            for field in ('song_name', 'singers', 'album', 'duration', 'cover_url'):
+                                if item.get(field):
+                                    setattr(song, field, item[field])
+                        return song
+            return apple_song_from_metadata(item)
         priority = {'prefetch': True} if prefetch else {'foreground': True}
         if trusted_metadata and item['identifier']:
             priority['metadata'] = item
@@ -177,7 +192,6 @@ def resolve_saved_track(item, *, prefetch=False, trusted_metadata=True):
         pass
     return None
 
-
 def resolve_playlist_track(source, track):
     return resolve_playback({**track, 'source_id': source, 'identifier': str(track['id'])})
 
@@ -192,7 +206,9 @@ def resolve_playback(item, *, trusted_metadata=True):
         song = resolve_saved_track(item, prefetch=prefetch, trusted_metadata=trusted_metadata)
         if song is not None:
             ext = str(song.ext).lower().lstrip('.')
-            if ext in WEB_FORMATS or (ext == 'embed' and source in EMBED_SOURCES):
+            if ext in WEB_FORMATS or (source == 'AppleMusicClient' and ext == 'embed'):
+                return song
+            if ext == 'embed' and source in EMBED_SOURCES:
                 return song
         return None
 
@@ -381,7 +397,7 @@ def api_stream(token):
     entry = REGISTRY.get(token)
     if not entry:
         return 'expired', 404
-    if entry['source'] in EMBED_SOURCES:
+    if str(entry['song_info'].ext).lower().lstrip('.') == 'embed':
         return jsonify(error='请使用平台内嵌播放器'), 409
     song = entry['song_info']
     url = getattr(song, 'download_url', None)
@@ -480,7 +496,7 @@ def api_download():
     entry = REGISTRY.get(token)
     if not entry:
         return jsonify({'error': '曲目已过期，请重新搜索'}), 404
-    if entry['source'] in EMBED_SOURCES:
+    if entry['source'] in EMBED_SOURCES and str(entry['song_info'].ext).lower().lstrip('.') == 'embed':
         return jsonify(error='请使用平台内嵌播放器'), 409
     download_id = uuid.uuid4().hex[:16]
     _set_dl(download_id, status='starting', downloaded=0, total=0,

@@ -253,10 +253,20 @@ function addRow(t, index) {
     </div>`;
   li.querySelector('.a-play').onclick = () => selectTrack(collection, index);
   const download = li.querySelector('.a-dl');
-  if (t.embed_url) download.remove();
+  if (t.embed_url || t.preview) download.remove();
   else download.onclick = (e) => { e.stopPropagation(); startDownload(t.token, e.currentTarget); };
   library.addActions(li.querySelector('.r-act'), t);
   li.ondblclick = e => { if (!e.target.closest('button')) selectTrack(collection, index); };
+  if (t.catalog_url) {
+    const link = document.createElement('a');
+    link.className = 'a-catalog';
+    link.href = t.catalog_url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = '在 Apple Music 收听完整版';
+    link.textContent = '完整版 ↗';
+    li.querySelector('.r-act').prepend(link);
+  }
   $('#results').appendChild(li);
 }
 
@@ -321,6 +331,15 @@ function prepareOnIntent(button, collection, index) {
   button.addEventListener('focus', () => { if (button.matches(':focus-visible')) schedule(); });
 }
 
+function previewAddress(value) {
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password && url.protocol === 'https:' &&
+        url.hostname === 'audio-ssl.itunes.apple.com' && /\.m4a$/.test(url.pathname)) return url.href;
+  } catch { /* Invalid previews stay unavailable. */ }
+  return null;
+}
+
 function clearEmbed() {
   $('#embedPlayer').replaceChildren();
   $('#embedActions').replaceChildren();
@@ -341,10 +360,19 @@ function playAudio(attempt) {
 function play(token) {
   const t = tracks.get(token);
   if (!t) return;
+  const directPreview = t.preview && previewAddress(t.preview_url);
   const url = t.embed_url ? embedAddress(t.embed_url) : null;
   currentToken = token;
   clearEmbed();
-  if (url) {
+  if (directPreview) {
+    ensureAudioGraph();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (vizRAF === null) drawViz();
+    audio.src = directPreview;
+    playAudio(playback);
+    $('#lyricsToggle').classList.remove('on');
+    lyricLines = [];
+  } else if (url) {
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -377,7 +405,9 @@ function play(token) {
   // now-playing meta
   $('#player').dataset.empty = 'false';
   $('#npTitle').textContent = t.song_name;
-  $('#npArtist').textContent = t.singers;
+  $('#npArtist').textContent = t.preview
+    ? t.singers + ' · 官方试听 · ' + (t.catalog_url ? '点「完整版」收听全曲' : '完整版在平台收听')
+    : t.singers;
   const cv = $('#npCover');
   cv.innerHTML = `<div class="np-cover-fallback">♪</div>`;
   if (t.cover_url) {
@@ -394,6 +424,11 @@ function play(token) {
 
 async function selectTrack(collection, index, failedToken = null) {
   const song = collection.songs[index];
+  if (song?.catalog_url && song.ext === 'embed' && !song.embed_url && !song.preview) {
+    window.open(song.catalog_url, '_blank', 'noopener,noreferrer');
+    toast('这首歌没有试听，已在平台打开完整版');
+    return false;
+  }
   if (!song || song.web_playable === false) return false;
   const id = playbackCache.key(collection, song);
   if (pendingPlayback?.id === id && !failedToken) return false;
@@ -426,7 +461,7 @@ async function selectTrack(collection, index, failedToken = null) {
     request.token = t.token;
     playback = request;
     play(t.token);
-    if (t.embed_url) prepareNext(collection, index + 1, () => playback === request);
+    if (t.embed_url || t.preview) prepareNext(collection, index + 1, () => playback === request);
     return true;
   } catch (err) {
     if (pendingPlayback === request) toast(err.message || '无法播放该曲目');
