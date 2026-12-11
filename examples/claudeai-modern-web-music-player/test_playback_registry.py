@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
+import requests
+
 from musicdl.modules.utils.data import SongInfo
 
 import app as player
@@ -31,6 +33,24 @@ class PlaybackRegistryTests(unittest.TestCase):
         lookup.assert_called_once_with('AppleMusicClient', 'Yellow Coldplay', '695721392', 1)
         self.assertEqual((song.ext, song.download_url, song.duration), ('m4a', preview.download_url, '4:29'))
         self.assertEqual(song.raw_data['catalog_url'], preview.raw_data['catalog_url'])
+
+    def test_apple_catalog_fallback_stays_playable_when_lookup_has_no_preview(self):
+        item = dict(source_id='AppleMusicClient', identifier='695721392', song_name='Yellow',
+                    singers='Coldplay', album='Parachutes', duration='4:29')
+        def empty_lookup(*args):
+            return
+            yield
+
+        for failure in (empty_lookup, requests.RequestException('offline')):
+            with self.subTest(failure=failure), \
+                    patch.object(player, 'search_embedded', side_effect=failure), \
+                    patch.object(player, 'REGISTRY', TrackRegistry()), player.app.test_client() as client:
+                response = client.post('/api/playback/resolve', json={**item, 'failed_token': '0' * 16})
+                self.assertEqual(response.status_code, 200)
+                track = response.get_json()['track']
+                self.assertEqual((track['ext'], track['catalog_url']), ('embed', 'https://music.apple.com/hk/song/695721392'))
+                self.assertNotIn('embed_url', track)
+                self.assertNotIn('preview', track)
 
     def test_unknown_search_token_keeps_verified_catalog_metadata(self):
         item = dict(source_id='AppleMusicClient', identifier='695721392', song_name='Client label',

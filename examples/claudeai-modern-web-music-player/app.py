@@ -80,7 +80,7 @@ def _track_payload(song_info, token, source=None):
         'lossless': ext in {'flac', 'wav', 'ape', 'alac'},
     }
     raw = song_info.raw_data or {}
-    if source in EMBED_SOURCES and ext == 'embed':
+    if source in EMBED_SOURCES and ext == 'embed' and raw.get('embed_url'):
         payload['embed_url'] = raw['embed_url']
     if raw.get('catalog_url'):
         payload['catalog_url'] = raw['catalog_url']
@@ -156,16 +156,19 @@ def resolve_saved_track(item, *, prefetch=False, trusted_metadata=True):
     keyword = f"{item['song_name']} {item['singers']}".strip()
     try:
         if item['source_id'] == 'AppleMusicClient' and item['identifier']:
-            results = search_embedded('AppleMusicClient', keyword, item['identifier'], 1)
-            with closing(results) as songs:
-                for song in songs:
-                    if str(song.identifier) == item['identifier']:
-                        if trusted_metadata:
-                            for field in ('song_name', 'singers', 'album', 'duration', 'cover_url'):
-                                if item.get(field):
-                                    setattr(song, field, item[field])
-                        return song
-            return apple_song_from_metadata(item)
+            try:
+                with closing(search_embedded('AppleMusicClient', keyword, item['identifier'], 1)) as songs:
+                    preview = next((song for song in songs if str(song.identifier) == item['identifier']), None)
+            except (requests.RequestException, ValueError, KeyError):
+                preview = None
+            if preview is None:
+                # Without a live preview the catalog page can still open the full song.
+                return apple_song_from_metadata(item)
+            if trusted_metadata:
+                for field in ('song_name', 'singers', 'album', 'duration', 'cover_url'):
+                    if item.get(field):
+                        setattr(preview, field, item[field])
+            return preview
         priority = {'prefetch': True} if prefetch else {'foreground': True}
         if trusted_metadata and item['identifier']:
             priority['metadata'] = item

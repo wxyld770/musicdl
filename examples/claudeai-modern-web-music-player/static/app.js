@@ -362,6 +362,11 @@ function play(token) {
   if (!t) return;
   const directPreview = t.preview && previewAddress(t.preview_url);
   const url = t.embed_url ? embedAddress(t.embed_url) : null;
+  if (!directPreview && !url && t.catalog_url) {
+    window.open(t.catalog_url, '_blank', 'noopener,noreferrer');
+    toast('这首歌暂时没有试听，已在 Apple Music 打开完整版');
+    return;
+  }
   currentToken = token;
   clearEmbed();
   if (directPreview) {
