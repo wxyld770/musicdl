@@ -1,0 +1,21 @@
+examples/claudeai-modern-web-music-player/test_search_jobs.py
+  s_b7b3f8c831bd58::t_fd8c95b74049d0 120-138
+examples/claudeai-modern-web-music-player/app.py
+  s_b7b3f8c831bd58::t_094dcbe899f522 20,363-365,367-370,374
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.4",
+  "base_commit_sha": "990ef3c27415dea577f2c5ffb1e806d5effe0022",
+  "prompts": {},
+  "sessions": {
+    "s_b7b3f8c831bd58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a9b-c5a9-7431-afaa-e90f1bb5843b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "王标 <yoca-709@yoca-1000deMacBook-Pro.local>"
+    }
+  }
+}
